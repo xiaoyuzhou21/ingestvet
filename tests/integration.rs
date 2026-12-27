@@ -501,6 +501,9 @@ fn mcp_roundtrip() {
         .spawn()
         .unwrap();
     use std::io::Write;
+    // JSON-escape Windows backslashes in paths.
+    let src_s = src.display().to_string().replace('\\', "\\\\");
+    let out_s = out.display().to_string().replace('\\', "\\\\");
     let requests = format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{{}}}}\n\
          {{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}}\n\
@@ -509,11 +512,11 @@ fn mcp_roundtrip() {
          {{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{{\"name\":\"ingest_pack\",\"arguments\":{{\"path\":\"{}\",\"out_dir\":\"{}\"}}}}}}\n\
          {{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{{\"name\":\"ingest_verify\",\"arguments\":{{\"bundle_dir\":\"{}\"}}}}}}\n\
          {{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{{\"name\":\"ingest_pack\",\"arguments\":{{\"path\":\"relative.xlsx\",\"out_dir\":\"{}\"}}}}}}\n",
-        src.display(),
-        src.display(),
-        out.display(),
-        out.display(),
-        out.display()
+        src_s,
+        src_s,
+        out_s,
+        out_s,
+        out_s
     );
     child
         .stdin
