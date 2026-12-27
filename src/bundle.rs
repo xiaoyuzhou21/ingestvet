@@ -941,6 +941,20 @@ pub fn check(input: &Path, opts: &Opts) -> Result<(Json, i32), Fail> {
                         hidden += 1;
                         hidden_names.push(meta.name.clone());
                     }
+                    if !is_hidden || opts.include_hidden {
+                        let named = crate::core::dedupe_headers(&crate::xlsx::sheet_raw_headers(
+                            &wb, &sheet,
+                        ));
+                        let header_row = sheet.header_row.unwrap_or(1);
+                        crate::core::register_header_renames(&mut ctx, &named, |i| {
+                            format!(
+                                "{}!{}{}",
+                                meta.name,
+                                crate::util::index_to_col_letters(i),
+                                header_row
+                            )
+                        });
+                    }
                     tables_json.push(Json::obj(vec![
                         ("hidden", Json::Bool(is_hidden)),
                         ("kind", Json::s("sheet")),
@@ -986,6 +1000,12 @@ pub fn check(input: &Path, opts: &Opts) -> Result<(Json, i32), Fail> {
                     }),
                 );
                 let rows = crate::tabular::parse_csv(&decoded.text, delim);
+                if let Some(header) = rows.first() {
+                    let named = crate::core::dedupe_headers(header);
+                    crate::core::register_header_renames(&mut ctx, &named, |i| {
+                        format!("column {}", i + 1)
+                    });
+                }
                 let width = rows.first().map(|r| r.len()).unwrap_or(0);
                 let ragged = rows.iter().skip(1).filter(|r| r.len() != width).count() as u64;
                 if ragged > 0 {
@@ -1081,6 +1101,16 @@ pub fn check(input: &Path, opts: &Opts) -> Result<(Json, i32), Fail> {
                 let (conn, tmp, wal_present, wal_bytes) =
                     crate::sqlitefmt::open_copy(input, &bytes)?;
                 let info = crate::sqlitefmt::inspect(&conn);
+                if let Ok(info_ref) = &info {
+                    for (name, _kind, _rows) in &info_ref.tables {
+                        let named = crate::core::dedupe_headers(&crate::sqlitefmt::column_names(
+                            &conn, name,
+                        ));
+                        crate::core::register_header_renames(&mut ctx, &named, |i| {
+                            format!("{name} column {}", i + 1)
+                        });
+                    }
+                }
                 drop(conn);
                 let _ = std::fs::remove_dir_all(&tmp);
                 let info = info?;

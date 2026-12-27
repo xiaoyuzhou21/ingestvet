@@ -116,6 +116,14 @@ pub fn inspect(conn: &Connection) -> Result<SqliteInfo, Fail> {
     })
 }
 
+/// Column names as SELECT * exposes them (views may repeat a name).
+pub fn column_names(conn: &Connection, name: &str) -> Vec<String> {
+    match conn.prepare(&format!("SELECT * FROM {} LIMIT 0", quote_ident(name))) {
+        Ok(stmt) => stmt.column_names().iter().map(|s| s.to_string()).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 pub fn pack_sqlite(
     ctx: &mut Ctx,
     bytes: &[u8],
@@ -324,6 +332,7 @@ fn pack_sqlite_inner(
         };
 
         let named = crate::core::dedupe_headers(&col_names);
+        crate::core::register_header_renames(ctx, &named, |i| format!("{name} column {}", i + 1));
         let mut cols: Vec<ColTrack> = named.iter().map(|(s, o)| ColTrack::new(s, o)).collect();
         let stem = unique_stem(name, &mut used_stems);
 

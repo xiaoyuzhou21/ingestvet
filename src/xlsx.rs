@@ -4,7 +4,9 @@
 //! sidecar; errors/no-cache become null + ledger, never 0; percent
 //! values stay fractions (0.125), never rescaled.
 
-use crate::core::{dedupe_headers, unique_stem, ColTrack, Ctx, Fail, Opts, Sev, TableRec};
+use crate::core::{
+    dedupe_headers, register_header_renames, unique_stem, ColTrack, Ctx, Fail, Opts, Sev, TableRec,
+};
 use crate::json::Json;
 use crate::util::{
     attr, elements, excel_serial_to_iso, index_to_col_letters, parse_cell_ref, read_all_parts,
@@ -741,16 +743,11 @@ pub fn pack_xlsx(ctx: &mut Ctx, bytes: &[u8], bundle_dir: &Path, opts: &Opts) ->
 
         // Header names from the header row.
         let header_row = sheet.header_row.unwrap_or(1);
-        let mut raw_headers: Vec<String> = Vec::new();
-        for col in 0..sheet.width {
-            let name = sheet
-                .cells
-                .get(&(header_row, col))
-                .map(|cell| header_text(&wb, cell))
-                .unwrap_or_default();
-            raw_headers.push(name);
-        }
+        let raw_headers = sheet_raw_headers(&wb, &sheet);
         let named = dedupe_headers(&raw_headers);
+        register_header_renames(ctx, &named, |i| {
+            format!("{}!{}{}", meta.name, index_to_col_letters(i), header_row)
+        });
         let mut cols: Vec<ColTrack> = named.iter().map(|(s, o)| ColTrack::new(s, o)).collect();
 
         let mut counts = SheetCounts::default();
@@ -994,6 +991,21 @@ pub fn pack_xlsx(ctx: &mut Ctx, bytes: &[u8], bundle_dir: &Path, opts: &Opts) ->
         );
     }
     Ok(())
+}
+
+/// Raw header-row names (empty string for missing/blank header cells),
+/// shared by pack and check so both register the same renames.
+pub fn sheet_raw_headers(wb: &Workbook, sheet: &SheetData) -> Vec<String> {
+    let header_row = sheet.header_row.unwrap_or(1);
+    (0..sheet.width)
+        .map(|col| {
+            sheet
+                .cells
+                .get(&(header_row, col))
+                .map(|cell| header_text(wb, cell))
+                .unwrap_or_default()
+        })
+        .collect()
 }
 
 fn header_text(wb: &Workbook, cell: &Cell) -> String {

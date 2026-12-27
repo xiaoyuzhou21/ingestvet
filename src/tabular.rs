@@ -3,7 +3,9 @@
 //! Registers problems; never rewrites the data (fixing CSVs is
 //! mojivet's job).
 
-use crate::core::{dedupe_headers, unique_stem, ColTrack, Ctx, Fail, Opts, Sev, TableRec};
+use crate::core::{
+    dedupe_headers, register_header_renames, unique_stem, ColTrack, Ctx, Fail, Opts, Sev, TableRec,
+};
 use crate::json::Json;
 use std::path::Path;
 
@@ -336,6 +338,19 @@ pub fn pack_csv(
     let header = &rows[0];
     let width = header.len();
     let named = dedupe_headers(header);
+    register_header_renames(ctx, &named, |i| format!("column {}", i + 1));
+    // Ragged overflow fields go under _extra -- unless a real header
+    // already owns that name, in which case a duplicate JSON key
+    // would silently drop one of the two. Pick the first free name.
+    let extra_key = {
+        let mut key = "_extra".to_string();
+        let mut n = 2;
+        while named.iter().any(|(_, o)| o == &key) {
+            key = format!("_extra#{n}");
+            n += 1;
+        }
+        key
+    };
     let mut cols: Vec<ColTrack> = named.iter().map(|(s, o)| ColTrack::new(s, o)).collect();
     let data_rows = &rows[1..];
     table.rows_source = data_rows.len() as u64;
@@ -351,6 +366,7 @@ pub fn pack_csv(
 
     let mut out = String::new();
     let mut ragged = 0u64;
+    let mut overflow_used = false;
     let mut ragged_locations = Vec::new();
     let mut formula_like = 0u64;
     let mut formula_locations = Vec::new();
@@ -373,7 +389,7 @@ pub fn pack_csv(
                 &format!("line {line_no}"),
                 "ragged_row",
                 &format!(
-                    "row has {} field(s), header has {width}; short rows padded with null, extra fields kept in _extra",
+                    "row has {} field(s), header has {width}; short rows padded with null, extra fields kept in {extra_key}",
                     row.len()
                 ),
             );
@@ -422,7 +438,8 @@ pub fn pack_csv(
         }
         if row.len() > width {
             let extra: Vec<Json> = row[width..].iter().map(|s| Json::Str(s.clone())).collect();
-            pairs.push(("_extra".to_string(), Json::Arr(extra)));
+            overflow_used = true;
+            pairs.push((extra_key.clone(), Json::Arr(extra)));
         }
         out.push_str(&Json::Obj(pairs).to_compact());
         out.push('\n');
@@ -435,8 +452,13 @@ pub fn pack_csv(
             Sev::High,
             ragged,
             ragged_locations,
-            "rows whose field count differs from the header (kept, padded/_extra; see errors)",
+            &format!(
+                "rows whose field count differs from the header (kept, padded/{extra_key}; see errors)"
+            ),
         );
+    }
+    if extra_key != "_extra" && overflow_used {
+        ctx.detail("ragged_extra_key", Json::s(&extra_key));
     }
     if formula_like > 0 {
         ctx.check(

@@ -87,7 +87,10 @@ flagged); percent columns stay fractions (`0.125`, with a
 become ISO 8601. CSV encoding is sniffed (UTF-8/UTF-16 BOM, then
 GB18030 vs Big5 scored) with confidence in the receipt; long-digit and
 leading-zero values stay strings; ragged rows are kept (padded /
-`_extra`) and registered; formula-shaped cells are warned about and
+`_extra`) and registered; duplicate/empty headers are renamed
+deterministically (`name#2`, `c001`) and registered
+(`ING-HEADER-RENAMED`), and a real `_extra` header pushes the
+overflow key to `_extra#2` instead of colliding; formula-shaped cells are warned about and
 kept verbatim. JSON duplicate keys are registered (last wins) and
 big integers keep their original literal. SQLite WAL
 presence/absence, freelist count and `integrity_check` are

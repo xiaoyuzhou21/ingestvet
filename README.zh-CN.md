@@ -74,7 +74,9 @@ verify OK: bundle/
 `0.125` 并给格式提示，绝不擅自 ×100；日期序列号转 ISO 8601。
 CSV 编码嗅探（UTF-8/UTF-16 BOM，其后 GB18030 与 Big5 双解码评分），
 置信度进回执；长数字与前导零保字符串；ragged 行保留（补 null /
-`_extra`）并登记；公式形态单元格警告但原样保留。JSON 重复键登记
+`_extra`）并登记；重复/空表头确定性改名（`name#2`、`c001`）并登记
+（`ING-HEADER-RENAMED`），真表头叫 `_extra` 时溢出键让位为 `_extra#2`
+不撞名；公式形态单元格警告但原样保留。JSON 重复键登记
 （保留最后一个），大整数保留原字面量。SQLite 登记 WAL
 存在/缺失、freelist 页数、`integrity_check`；WAL 模式库缺 `-wal`
 侧车是 high 检查项，绝不静默报完整。

@@ -415,6 +415,31 @@ pub fn unique_stem(name: &str, used: &mut Vec<String>) -> String {
     unreachable!()
 }
 
+/// Register every header dedupe_headers had to rename (duplicate,
+/// empty, or colliding with a generated name). Renaming is a
+/// transformation of the source schema: it must surface as a check,
+/// not only as source_name != output_name buried in columns[].
+/// Locations are coordinates supplied by the caller -- never values.
+pub fn register_header_renames(
+    ctx: &mut Ctx,
+    named: &[(String, String)],
+    location_of: impl Fn(usize) -> String,
+) {
+    let renamed: Vec<String> = named
+        .iter()
+        .enumerate()
+        .filter(|(_, (source, output))| source != output)
+        .map(|(i, _)| location_of(i))
+        .collect();
+    ctx.check(
+        "ING-HEADER-RENAMED",
+        Sev::Warn,
+        renamed.len() as u64,
+        renamed,
+        "duplicate/empty/colliding column headers renamed deterministically (name#2, c001, ...); mapping in tables[].columns source_name -> output_name",
+    );
+}
+
 /// Deterministic column naming: empty header -> c001..., duplicate
 /// header -> name, name#2, name#3... Returns (source, output) pairs.
 pub fn dedupe_headers(raw: &[String]) -> Vec<(String, String)> {
@@ -453,6 +478,22 @@ mod tests {
         let got = dedupe_headers(&raw);
         let outputs: Vec<&str> = got.iter().map(|(_, o)| o.as_str()).collect();
         assert_eq!(outputs, vec!["a", "c002", "a#2", "c002#2"]);
+    }
+    #[test]
+    fn header_renames_registered() {
+        let raw = vec!["a".into(), "".into(), "a".into(), "b".into()];
+        let named = dedupe_headers(&raw);
+        let mut ctx = Ctx::default();
+        register_header_renames(&mut ctx, &named, |i| format!("column {}", i + 1));
+        assert_eq!(ctx.checks.len(), 1);
+        assert_eq!(ctx.checks[0].id, "ING-HEADER-RENAMED");
+        assert_eq!(ctx.checks[0].count, 2);
+        assert_eq!(ctx.checks[0].locations, vec!["column 2", "column 3"]);
+        // Clean headers register nothing.
+        let clean = dedupe_headers(&["x".into(), "y".into()]);
+        let mut ctx2 = Ctx::default();
+        register_header_renames(&mut ctx2, &clean, |i| format!("column {}", i + 1));
+        assert!(ctx2.checks.is_empty());
     }
     #[test]
     fn stems() {

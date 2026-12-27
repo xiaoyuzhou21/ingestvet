@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.2
+
+- Duplicate/empty/colliding column headers (csv, xlsx sheets, sqlite
+  tables/views) are now registered as `ING-HEADER-RENAMED` (warn,
+  coordinate locations) in pack receipts and `check` previews --
+  previously the deterministic rename (`name#2`, `c001`, ...) was
+  only visible as `source_name != output_name` inside
+  `tables[].columns`, so a receipt reader could miss that the
+  schema had been transformed.
+- A real header literally named `_extra` no longer collides with the
+  ragged-row overflow key: overflow fields move to the first free
+  name (`_extra#2`, ...), recorded in `format_detail.ragged_extra_key`.
+  Before, the output row carried a duplicate JSON key and standard
+  parsers silently dropped one of the two columns.
+
 ## 0.1.1
 
 - xlsx-family unpacked content is now registered instead of silent:

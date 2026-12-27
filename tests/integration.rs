@@ -798,3 +798,53 @@ fn xlsm_macro_comments_and_unpacked_parts_registered() {
     let (code, stdout, _) = run(&["verify", out.to_str().unwrap()]);
     assert_eq!(code, 0, "{stdout}");
 }
+
+#[test]
+fn duplicate_empty_and_extra_headers_registered_not_dropped() {
+    // Duplicate + empty headers are renamed deterministically AND
+    // registered as a check; a real "_extra" header must not collide
+    // with the ragged-overflow key (duplicate JSON keys would drop a
+    // column in any standard parser).
+    let dir = tmpdir("headers");
+    let csv = dir.join("h.csv");
+    std::fs::write(&csv, "a,a,,_extra\n1,2,3,4,5,6\n").unwrap();
+    let bundle = dir.join("bundle");
+    let (code, stdout, stderr) = run(&[
+        "pack",
+        csv.to_str().unwrap(),
+        "--out",
+        bundle.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 1, "ragged row is high severity: {stdout} {stderr}");
+    let r = receipt(&bundle);
+    assert!(
+        check_ids(&r).contains(&"ING-HEADER-RENAMED".to_string()),
+        "checks: {:?}",
+        check_ids(&r)
+    );
+    let data = std::fs::read_to_string(bundle.join("data/h.jsonl")).unwrap();
+    let (row, report) = parse(data.trim()).unwrap();
+    assert_eq!(report.duplicate_count, 0, "no duplicate JSON keys: {data}");
+    assert_eq!(row.get("a").and_then(|v| v.as_u64()), Some(1));
+    assert_eq!(row.get("a#2").and_then(|v| v.as_u64()), Some(2));
+    assert_eq!(row.get("c003").and_then(|v| v.as_u64()), Some(3));
+    assert_eq!(row.get("_extra").and_then(|v| v.as_u64()), Some(4));
+    let overflow = row.get("_extra#2").and_then(|v| v.as_arr()).unwrap();
+    assert_eq!(overflow.len(), 2);
+    // check preview registers the same renames without writing a bundle.
+    let (code, stdout, _) = run(&["check", csv.to_str().unwrap(), "--json"]);
+    assert_eq!(code, 1, "ragged preview: {stdout}");
+    assert!(stdout.contains("ING-HEADER-RENAMED"), "{stdout}");
+    // Clean headers register nothing.
+    let clean = dir.join("clean.csv");
+    std::fs::write(&clean, "x,y\n1,2\n").unwrap();
+    let bundle2 = dir.join("bundle2");
+    let (code, stdout, stderr) = run(&[
+        "pack",
+        clean.to_str().unwrap(),
+        "--out",
+        bundle2.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{stdout} {stderr}");
+    assert!(!check_ids(&receipt(&bundle2)).contains(&"ING-HEADER-RENAMED".to_string()));
+}
