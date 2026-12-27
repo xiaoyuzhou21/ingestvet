@@ -7,9 +7,13 @@ fn bin() -> &'static str {
 }
 
 fn tmpdir(tag: &str) -> PathBuf {
+    // Atomic counter: parallel tests share pid, and Windows clock
+    // resolution is coarse enough for nanos timestamps to collide.
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp");
     let dir = base.join(format!(
-        "ingestvet-test-{tag}-{}-{}",
+        "ingestvet-test-{tag}-{}-{n}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
