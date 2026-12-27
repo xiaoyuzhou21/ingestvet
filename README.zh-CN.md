@@ -4,6 +4,10 @@
 
 [English README](README.md)
 
+**安装：** 从 [Releases](https://github.com/xiaoyuzhou21/ingestvet/releases)
+下载预编译包（用 `SHA256SUMS.txt` 校验），或源码构建：
+`git clone https://github.com/xiaoyuzhou21/ingestvet && cd ingestvet && cargo build --release`
+
 agent 读文件最常见的假成功不是读不到，而是读到了错的、少的、
 变形的，却以为读全了：xlsx 有隐藏表只看到可见表；公式只有缓存值
 甚至是 `#DIV/0!`；百分比 `12.5%` 底层是 `0.125` 被写成 `12.5`
@@ -16,11 +20,25 @@ ingestvet 把文件打包成 JSONL + 一张可机读的 `RECEIPT.json`：
 对账（`rows_source = rows_out + rows_excluded + rows_errored`）。
 agent 先读回执再读数据；回执说不完整的，不许声称读全了。
 
+内置 demo 的真实输出（节选；16 个样例：隐藏表、GBK、WAL、扫描 PDF……）：
+
 ```console
-$ ingestvet demo                 # 16 个样例：隐藏表、GBK、WAL……
-$ ingestvet check sales.xlsx     # 只分诊，不写包
-$ ingestvet pack sales.xlsx --out bundle/
-$ ingestvet verify bundle/       # 哈希 / 行数 / 对账校验
+$ ingestvet demo --out ingestvet-demo
+demo samples + bundles in ingestvet-demo
+  hidden.xlsx      complete_with_warnings   exit=1 checks=ING-XLSX-HIDDEN-SHEET
+  gbk.csv          complete                 exit=0 checks=-
+  text.pdf         triaged_not_extracted    exit=1 checks=-
+  scanned.pdf      triaged_not_extracted    exit=1 checks=ING-PDF-SCANNED-SUSPECT
+  wal-missing.db   complete_with_warnings   exit=1 checks=ING-SQLITE-WAL-MISSING,ING-EMPTY
+  ... (16 samples total)
+$ ingestvet pack ingestvet-demo/samples/hidden.xlsx --out bundle/
+hidden.xlsx (xlsx) -> complete_with_warnings
+  table 销售: 3/3 rows
+  table 内部成本: EXCLUDED (hidden_sheet_default), 2 rows
+  table 底价: EXCLUDED (hidden_sheet_default), 1 rows
+  [high] ING-XLSX-HIDDEN-SHEET x2: hidden/veryHidden sheets excluded by default and registered here; re-run with --include-hidden to pack them
+$ ingestvet verify bundle/
+verify OK: bundle/
 ```
 
 退出码 `1` 不是崩溃，而是「已打包，但先看回执再用数据」。

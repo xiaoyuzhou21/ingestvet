@@ -293,7 +293,10 @@ impl Ctx {
             ),
         ]));
     }
-    pub fn see_also(&mut self, tool: &str, why: &str) {
+    /// Point at a sibling tool. `status` is "available" for published
+    /// siblings and "planned" for ones that do not exist yet, so an
+    /// agent never tries to run a tool that isn't there.
+    pub fn see_also(&mut self, tool: &str, why: &str, status: &str) {
         if self
             .see_also
             .iter()
@@ -302,6 +305,7 @@ impl Ctx {
             return;
         }
         self.see_also.push(Json::obj(vec![
+            ("status", Json::s(status)),
             ("tool", Json::s(tool)),
             ("why", Json::s(why)),
         ]));

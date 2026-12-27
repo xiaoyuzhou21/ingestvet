@@ -232,7 +232,8 @@ fn pack_sqlite_inner(
         );
         ctx.see_also(
             "sqlitevet",
-            "deep-check freelist/deleted content before sharing this database",
+            "deep-check freelist/deleted content before sharing this database (sqlitevet is planned, not yet released)",
+            "planned",
         );
     }
     if info.integrity != "ok" {

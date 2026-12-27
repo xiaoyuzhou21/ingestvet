@@ -541,3 +541,169 @@ fn mcp_roundtrip() {
     assert!(lines[5].contains("isError"), "{}", lines[5]);
     assert!(lines[5].contains("absolute"), "{}", lines[5]);
 }
+
+#[test]
+fn check_pdf_and_binary_always_exit_1() {
+    let dir = demo_dir();
+    // Clean text-layer PDF: no checks, but triage extracted nothing,
+    // so check must still exit 1 and never claim complete.
+    let (code, stdout, _) = run(&[
+        "check",
+        dir.join("samples/text.pdf").to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(code, 1, "{stdout}");
+    assert!(stdout.contains("triaged_not_extracted"), "{stdout}");
+    // Binary blob, whatever extension it wears.
+    for name in ["blob.bin", "blob.txt", "blob.csv", "blob.json"] {
+        let f = dir.join(name);
+        std::fs::write(&f, b"a\0b\0c\0d\0e\0f\0g\0h\0").unwrap();
+        let (code, stdout, _) = run(&["check", f.to_str().unwrap(), "--json"]);
+        assert_eq!(code, 1, "{name}: {stdout}");
+        assert!(
+            stdout.contains("ING-TEXT-BINARY-SUSPECT"),
+            "{name}: {stdout}"
+        );
+        assert!(stdout.contains("triaged_not_extracted"), "{name}: {stdout}");
+        assert!(!stdout.contains("\"would_status\": \"complete\""), "{name}");
+    }
+    // Pack agrees with check for a binary .csv: triaged, exit 1, and
+    // the resulting bundle still verifies.
+    let out = dir.join("blob-bundle");
+    let (code, _, _) = run(&[
+        "pack",
+        dir.join("blob.csv").to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 1);
+    let r = receipt(&out);
+    assert_eq!(
+        r.get("status").and_then(|s| s.as_str()),
+        Some("triaged_not_extracted")
+    );
+    let (code, stdout, _) = run(&["verify", out.to_str().unwrap()]);
+    assert_eq!(code, 0, "{stdout}");
+}
+
+#[test]
+fn include_hidden_registers_check() {
+    let dir = demo_dir();
+    let src = dir.join("samples/hidden.xlsx");
+    // pack --include-hidden: hidden data is in the bundle, and the
+    // receipt must say so as a check, not only as a table flag.
+    let out = dir.join("with-hidden-check");
+    let (code, _, _) = run(&[
+        "pack",
+        src.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--include-hidden",
+    ]);
+    assert_eq!(code, 0);
+    let r = receipt(&out);
+    assert!(check_ids(&r).contains(&"ING-XLSX-HIDDEN-INCLUDED".to_string()));
+    assert_eq!(
+        r.get("status").and_then(|s| s.as_str()),
+        Some("complete_with_warnings")
+    );
+    let (code, stdout, _) = run(&["verify", out.to_str().unwrap()]);
+    assert_eq!(code, 0, "{stdout}");
+    // check --include-hidden previews the same registration.
+    let (code, stdout, _) = run(&["check", src.to_str().unwrap(), "--include-hidden", "--json"]);
+    assert_eq!(code, 0, "{stdout}");
+    assert!(stdout.contains("ING-XLSX-HIDDEN-INCLUDED"), "{stdout}");
+}
+
+#[test]
+fn verify_rejects_unregistered_and_inconsistent() {
+    let dir = demo_dir();
+    let src = dir.join("samples/clean.csv");
+    let pack_clean = |name: &str| {
+        let out = dir.join(name);
+        let (code, _, _) = run(&[
+            "pack",
+            src.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ]);
+        assert_eq!(code, 0);
+        out
+    };
+    // 1. Smuggled unregistered file (also nested).
+    let out = pack_clean("u1");
+    std::fs::write(out.join("data/smuggled.jsonl"), "{}\n").unwrap();
+    let (code, stdout, _) = run(&["verify", out.to_str().unwrap()]);
+    assert_eq!(code, 4, "{stdout}");
+    assert!(stdout.contains("not registered in outputs"), "{stdout}");
+    // 2. Status flipped to complete on a bundle with excluded tables.
+    let hidden = dir.join("bundles/hidden");
+    let text = std::fs::read_to_string(hidden.join("RECEIPT.json")).unwrap();
+    let flipped = dir.join("u2");
+    std::fs::create_dir_all(&flipped).unwrap();
+    // copy bundle shallowly via cp -r through std
+    fn copy_dir(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                copy_dir(&p, &to.join(e.file_name()));
+            } else {
+                std::fs::copy(&p, to.join(e.file_name())).unwrap();
+            }
+        }
+    }
+    copy_dir(&hidden, &flipped);
+    std::fs::write(
+        flipped.join("RECEIPT.json"),
+        text.replace(
+            "\"status\": \"complete_with_warnings\"",
+            "\"status\": \"complete\"",
+        ),
+    )
+    .unwrap();
+    let (code, stdout, _) = run(&["verify", flipped.to_str().unwrap()]);
+    assert_eq!(code, 4, "{stdout}");
+    assert!(stdout.contains("disagrees with checks"), "{stdout}");
+    // 3. Blanked required field.
+    let out = pack_clean("u3");
+    let text = std::fs::read_to_string(out.join("RECEIPT.json")).unwrap();
+    std::fs::write(
+        out.join("RECEIPT.json"),
+        text.replace("\"file_name\": \"clean.csv\"", "\"file_name\": \"\""),
+    )
+    .unwrap();
+    let (code, stdout, _) = run(&["verify", out.to_str().unwrap()]);
+    assert_eq!(code, 4, "{stdout}");
+    assert!(stdout.contains("input.file_name"), "{stdout}");
+    // 4. Excluded table without a reason.
+    let out = dir.join("u4");
+    copy_dir(&hidden, &out);
+    let text = std::fs::read_to_string(out.join("RECEIPT.json")).unwrap();
+    std::fs::write(
+        out.join("RECEIPT.json"),
+        text.replace(
+            "\"exclude_reason\": \"hidden_sheet_default\"",
+            "\"exclude_reason\": null",
+        ),
+    )
+    .unwrap();
+    let (code, stdout, _) = run(&["verify", out.to_str().unwrap()]);
+    assert_eq!(code, 4, "{stdout}");
+    assert!(stdout.contains("excluded without a reason"), "{stdout}");
+}
+
+#[test]
+fn see_also_sqlitevet_is_planned() {
+    let dir = demo_dir();
+    let r = receipt(&dir.join("bundles/freelist"));
+    let see_also = r.get("see_also").and_then(|s| s.as_arr()).unwrap();
+    let entry = see_also
+        .iter()
+        .find(|s| s.get("tool").and_then(|t| t.as_str()) == Some("sqlitevet"))
+        .expect("freelist bundle points at sqlitevet");
+    assert_eq!(
+        entry.get("status").and_then(|s| s.as_str()),
+        Some("planned")
+    );
+}

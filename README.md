@@ -4,6 +4,11 @@
 
 [中文 README](README.zh-CN.md)
 
+**Install:** download a prebuilt archive from
+[Releases](https://github.com/xiaoyuzhou21/ingestvet/releases) (verify
+against `SHA256SUMS.txt`), or build from source:
+`git clone https://github.com/xiaoyuzhou21/ingestvet && cd ingestvet && cargo build --release`
+
 Agents rarely fail by reading nothing. They fail by reading the wrong
 thing — only the visible sheets, a stale formula cache, GBK decoded as
 UTF-8 garbage, an 18-digit order number rounded to `...000`, a SQLite
@@ -14,15 +19,26 @@ transformed, with row counts that must reconcile. The agent reads the
 receipt first; if the receipt says incomplete, the agent may not claim
 it read everything.
 
+Real output from the built-in demo, excerpted (16 samples: hidden
+sheets, GBK, WAL, scanned PDF, ...):
+
 ```console
-$ ingestvet demo                 # 16 samples: hidden sheets, GBK, WAL, ...
-$ ingestvet check sales.xlsx     # triage only, writes nothing
-$ ingestvet pack sales.xlsx --out bundle/
-sales.xlsx (xlsx) -> complete_with_warnings
-  table Q1: 1204/1204 rows
-  table 内部成本: EXCLUDED (hidden_sheet_default), 87 rows
-  [high] ING-XLSX-HIDDEN-SHEET x1: hidden/veryHidden sheets excluded ...
-$ ingestvet verify bundle/       # hashes + row counts + reconciliation
+$ ingestvet demo --out ingestvet-demo
+demo samples + bundles in ingestvet-demo
+  hidden.xlsx      complete_with_warnings   exit=1 checks=ING-XLSX-HIDDEN-SHEET
+  gbk.csv          complete                 exit=0 checks=-
+  text.pdf         triaged_not_extracted    exit=1 checks=-
+  scanned.pdf      triaged_not_extracted    exit=1 checks=ING-PDF-SCANNED-SUSPECT
+  wal-missing.db   complete_with_warnings   exit=1 checks=ING-SQLITE-WAL-MISSING,ING-EMPTY
+  ... (16 samples total)
+$ ingestvet pack ingestvet-demo/samples/hidden.xlsx --out bundle/
+hidden.xlsx (xlsx) -> complete_with_warnings
+  table 销售: 3/3 rows
+  table 内部成本: EXCLUDED (hidden_sheet_default), 2 rows
+  table 底价: EXCLUDED (hidden_sheet_default), 1 rows
+  [high] ING-XLSX-HIDDEN-SHEET x2: hidden/veryHidden sheets excluded by default and registered here; re-run with --include-hidden to pack them
+$ ingestvet verify bundle/
+verify OK: bundle/
 ```
 
 Exit code `1` is not a crash: it means "packed, but read the receipt

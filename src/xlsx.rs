@@ -576,11 +576,14 @@ pub fn pack_xlsx(ctx: &mut Ctx, bytes: &[u8], bundle_dir: &Path, opts: &Opts) ->
     ctx.see_also(
         "sendvet",
         "deep-check hidden content/leaks in this xlsx before sending it to anyone",
+        "available",
     );
 
     let mut used_stems: Vec<String> = Vec::new();
     let mut hidden_excluded = 0u64;
     let mut hidden_locations = Vec::new();
+    let mut hidden_included = 0u64;
+    let mut hidden_included_locations = Vec::new();
 
     for meta in &wb.sheets {
         let sheet = parse_sheet(&wb, meta)?;
@@ -610,6 +613,15 @@ pub fn pack_xlsx(ctx: &mut Ctx, bytes: &[u8], bundle_dir: &Path, opts: &Opts) ->
             );
             ctx.tables.push(table);
             continue;
+        }
+        if hidden {
+            // --include-hidden packed a hidden/veryHidden sheet: that
+            // must be registered as a check, not only a table flag, so
+            // receipt readers notice non-visible data is in the bundle.
+            hidden_included += 1;
+            if hidden_included_locations.len() < 5 {
+                hidden_included_locations.push(meta.name.clone());
+            }
         }
 
         // Header names from the header row.
@@ -848,6 +860,15 @@ pub fn pack_xlsx(ctx: &mut Ctx, bytes: &[u8], bundle_dir: &Path, opts: &Opts) ->
         ctx.tables.push(table);
     }
 
+    if hidden_included > 0 {
+        ctx.check(
+            "ING-XLSX-HIDDEN-INCLUDED",
+            Sev::Warn,
+            hidden_included,
+            hidden_included_locations,
+            "hidden/veryHidden sheets were packed because --include-hidden was passed; their data is in this bundle",
+        );
+    }
     if hidden_excluded > 0 {
         ctx.check(
             "ING-XLSX-HIDDEN-SHEET",

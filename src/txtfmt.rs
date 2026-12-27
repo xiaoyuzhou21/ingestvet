@@ -5,6 +5,24 @@ use crate::core::{unique_stem, Ctx, Fail, Opts, Sev, TableRec};
 use crate::json::Json;
 use std::path::Path;
 
+/// Binary suspicion shared by pack and check: dense NUL bytes with no
+/// UTF-16 BOM (UTF-16 text is full of NULs legitimately). Returns the
+/// NUL count when the content looks binary rather than text.
+pub fn binary_suspect_nul(bytes: &[u8]) -> Option<u64> {
+    let nul = bytes.iter().filter(|&&b| b == 0).count() as u64;
+    let nul_ratio = if bytes.is_empty() {
+        0.0
+    } else {
+        nul as f64 / bytes.len() as f64
+    };
+    let utf16_bom = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
+    if !utf16_bom && nul > 0 && nul_ratio > 0.01 {
+        Some(nul)
+    } else {
+        None
+    }
+}
+
 pub fn pack_txt(
     ctx: &mut Ctx,
     bytes: &[u8],
@@ -17,17 +35,9 @@ pub fn pack_txt(
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "data".into());
 
-    // Binary suspicion before decoding: NUL density.
+    // Binary suspicion before decoding (same test as check).
     let nul = bytes.iter().filter(|&&b| b == 0).count() as u64;
-    let nul_ratio = if bytes.is_empty() {
-        0.0
-    } else {
-        nul as f64 / bytes.len() as f64
-    };
-    // UTF-16 text is full of NULs legitimately; only suspect binary
-    // when there's no UTF-16 BOM and NULs are dense.
-    let utf16_bom = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
-    if !utf16_bom && nul > 0 && nul_ratio > 0.01 {
+    if let Some(nul) = binary_suspect_nul(bytes) {
         ctx.status_override = Some("triaged_not_extracted".to_string());
         ctx.check(
             "ING-TEXT-BINARY-SUSPECT",

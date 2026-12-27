@@ -12,10 +12,14 @@ First release.
 - Deterministic bundles: `data/*.jsonl` + `RECEIPT.json` (schema
   `ingestvet.receipt/1`, no wall-clock fields) + `INGEST.md`;
   row reconciliation `rows_source = rows_out + rows_excluded +
-  rows_errored` per table; `bundle_digest` over output hashes;
-  `verify` catches tampering.
-- xlsx: hidden/veryHidden sheets excluded-but-registered by default
-  (`--include-hidden` to pack), formula cached values + formulas
+  rows_errored` per table; `bundle_digest` over output hashes.
+  `verify` re-checks hashes/row counts, enumerates bundle files
+  against `outputs[]` both ways (unregistered files fail), and
+  cross-validates status against checks/excluded tables and
+  required receipt fields.
+- xlsx: hidden/veryHidden sheets excluded-but-registered by default;
+  `--include-hidden` packs them and registers
+  `ING-XLSX-HIDDEN-INCLUDED`, formula cached values + formulas
   sidecar, error/no-cache cells become null + ledger (never 0),
   percent columns stay fractions with a format hint, date serials to
   ISO 8601, long numeric cells preserved as strings.
@@ -34,3 +38,8 @@ First release.
   force-overwrite through MCP.
 - `demo` generates and packs 16 samples covering the failure modes
   above.
+- `check` on PDF or binary-suspect content (any text extension)
+  always exits 1 with `triaged_not_extracted` -- nothing was
+  extracted, so it never reports complete. Receipt `see_also`
+  entries carry a `status` (`available` / `planned`; sqlitevet is
+  planned, not yet released).

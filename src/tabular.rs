@@ -449,6 +449,7 @@ pub fn pack_csv(
         ctx.see_also(
             "mojivet",
             "audit/fix formula-injection-shaped cells before opening in a spreadsheet",
+            "available",
         );
     }
     if preserved > 0 {
