@@ -1,0 +1,927 @@
+//! Bundle orchestration: pack (build in <out>.partial, rename on
+//! success), check (triage without writing a bundle), verify
+//! (hashes + row counts + reconciliation), receipt summary.
+
+use crate::core::{Ctx, Fail, Opts, Sev};
+use crate::json::{parse, Json};
+use crate::sha256::sha256_hex;
+use crate::sniff::{detect, extension_of, format_from_extension, Format};
+use std::path::{Path, PathBuf};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub struct PackOutcome {
+    pub receipt: Json,
+    pub exit_code: i32,
+    pub out_dir: PathBuf,
+}
+
+fn partial_path(out: &Path) -> PathBuf {
+    let mut s = out.as_os_str().to_os_string();
+    s.push(".partial");
+    PathBuf::from(s)
+}
+
+fn dir_nonempty(p: &Path) -> bool {
+    std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some())
+}
+
+pub fn pack(input: &Path, out: &Path, opts: &Opts) -> Result<PackOutcome, Fail> {
+    let bytes = std::fs::read(input)
+        .map_err(|e| Fail::new(2, format!("cannot read {}: {e}", input.display())))?;
+    if out.exists() && !opts.force && (out.is_file() || dir_nonempty(out)) {
+        return Err(Fail::new(
+            2,
+            format!(
+                "output {} already exists and is not empty (use --force to replace)",
+                out.display()
+            ),
+        ));
+    }
+    // Source hash before (and WAL sidecar), re-checked after.
+    let source_hash_before = sha256_hex(&bytes);
+    let wal_path = {
+        let mut s = input.as_os_str().to_os_string();
+        s.push("-wal");
+        PathBuf::from(s)
+    };
+    let wal_hash_before = std::fs::read(&wal_path).ok().map(|b| sha256_hex(&b));
+
+    let format = detect(&bytes, input)?;
+    let partial = partial_path(out);
+    if partial.exists() {
+        let _ = std::fs::remove_dir_all(&partial);
+    }
+    std::fs::create_dir_all(partial.join("data"))
+        .map_err(|e| Fail::new(3, format!("cannot create {}: {e}", partial.display())))?;
+
+    let mut ctx = Ctx::default();
+    let ext = extension_of(input);
+    let ext_format = format_from_extension(&ext);
+    if let Some(ef) = ext_format {
+        if ef != format.name() {
+            ctx.check(
+                "ING-FORMAT-MISMATCH",
+                Sev::Warn,
+                1,
+                vec![],
+                "extension suggests a different format than the content; packed by content",
+            );
+        }
+    }
+
+    let pack_result = match format {
+        Format::Xlsx => crate::xlsx::pack_xlsx(&mut ctx, &bytes, &partial, opts),
+        Format::Csv => crate::tabular::pack_csv(&mut ctx, &bytes, input, &partial, opts),
+        Format::Json => crate::jsonfmt::pack_json(&mut ctx, &bytes, input, &partial, opts),
+        Format::Jsonl => crate::jsonfmt::pack_jsonl(&mut ctx, &bytes, input, &partial, opts),
+        Format::Txt => crate::txtfmt::pack_txt(&mut ctx, &bytes, input, &partial, opts),
+        Format::Sqlite => crate::sqlitefmt::pack_sqlite(&mut ctx, &bytes, input, &partial, opts),
+        Format::Pdf => crate::pdffmt::pack_pdf(&mut ctx, &bytes, &partial),
+    };
+
+    if opts.include_original && pack_result.is_ok() {
+        let name = input
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "original".into());
+        let _ = ctx.write_output(
+            &partial,
+            &format!("original/{name}"),
+            &bytes,
+            None,
+            "original",
+        );
+    }
+
+    // Error ledger summary check.
+    if !ctx.errors.is_empty() || ctx.errors_truncated > 0 {
+        let n = ctx.errors.len() as u64 + ctx.errors_truncated;
+        ctx.check(
+            "ING-ROW-ERRORS",
+            Sev::High,
+            n,
+            vec![],
+            "error ledger is non-empty; see errors[] for locations",
+        );
+    }
+
+    // Reconciliation self-check: unbalanced books = incomplete, exit 3.
+    let mut reconciliation_ok = true;
+    for t in &ctx.tables {
+        if !t.reconciles() {
+            reconciliation_ok = false;
+        }
+    }
+    if !reconciliation_ok {
+        ctx.check(
+            "ING-RECONCILIATION",
+            Sev::Blocker,
+            1,
+            vec![],
+            "internal row reconciliation failed; bundle is incomplete",
+        );
+    }
+
+    let failed = match &pack_result {
+        Ok(()) => ctx.max_severity() == Some(Sev::Blocker),
+        Err(f) => f.code == 3,
+    };
+    if let Err(f) = &pack_result {
+        if f.code == 2 {
+            let _ = std::fs::remove_dir_all(&partial);
+            return Err(Fail::new(2, f.message.clone()));
+        }
+        ctx.check(
+            "ING-PACK-FAILED",
+            Sev::Blocker,
+            1,
+            vec![],
+            "packing failed partway; this .partial bundle is incomplete",
+        );
+        ctx.detail("failure", Json::s(&f.message));
+    }
+
+    let status = if failed {
+        "incomplete".to_string()
+    } else {
+        ctx.status()
+    };
+
+    // INGEST.md (deterministic, derived from receipt content only).
+    let ingest_md = render_ingest_md(input, format, &status, &ctx);
+    ctx.write_output(&partial, "INGEST.md", ingest_md.as_bytes(), None, "doc")
+        .map_err(|e| Fail::new(3, e))?;
+
+    // Sort outputs by path for determinism; digest over path+hash list.
+    ctx.outputs.sort_by(|a, b| a.path.cmp(&b.path));
+    let digest_input: String = ctx
+        .outputs
+        .iter()
+        .map(|o| format!("{} {}\n", o.path, o.sha256))
+        .collect();
+    let bundle_digest = sha256_hex(digest_input.as_bytes());
+
+    let receipt = build_receipt(
+        input,
+        &bytes,
+        &source_hash_before,
+        format,
+        ext_format,
+        opts,
+        &ctx,
+        &status,
+        &bundle_digest,
+    );
+    std::fs::write(partial.join("RECEIPT.json"), receipt.to_pretty())
+        .map_err(|e| Fail::new(3, format!("cannot write RECEIPT.json: {e}")))?;
+
+    // Source untouched?
+    let after = std::fs::read(input)
+        .map(|b| sha256_hex(&b))
+        .unwrap_or_default();
+    let wal_after = std::fs::read(&wal_path).ok().map(|b| sha256_hex(&b));
+    if after != source_hash_before || wal_after != wal_hash_before {
+        return Err(Fail {
+            code: 3,
+            message:
+                "source file changed during pack (should be impossible); bundle left in .partial"
+                    .into(),
+            partial_dir: Some(partial),
+        });
+    }
+
+    if failed {
+        let msg = match &pack_result {
+            Err(f) => f.message.clone(),
+            Ok(()) => "bundle incomplete (blocker check); see RECEIPT.json in .partial".into(),
+        };
+        return Err(Fail {
+            code: 3,
+            message: msg,
+            partial_dir: Some(partial),
+        });
+    }
+
+    // Atomic-ish publish: replace target only now that build succeeded.
+    if out.exists() {
+        if out.is_dir() {
+            std::fs::remove_dir_all(out)
+                .map_err(|e| Fail::new(3, format!("cannot replace {}: {e}", out.display())))?;
+        } else {
+            std::fs::remove_file(out)
+                .map_err(|e| Fail::new(3, format!("cannot replace {}: {e}", out.display())))?;
+        }
+    }
+    if let Some(parent) = out.parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
+    std::fs::rename(&partial, out).map_err(|e| {
+        Fail::new(
+            3,
+            format!(
+                "cannot move {} to {}: {e}",
+                partial.display(),
+                out.display()
+            ),
+        )
+    })?;
+
+    let exit_code = exit_code_for(&ctx, &status, opts);
+    Ok(PackOutcome {
+        receipt,
+        exit_code,
+        out_dir: out.to_path_buf(),
+    })
+}
+
+pub fn exit_code_for(ctx: &Ctx, status: &str, opts: &Opts) -> i32 {
+    if status == "incomplete" {
+        return 3;
+    }
+    if status == "triaged_not_extracted" {
+        return 1;
+    }
+    match ctx.max_severity() {
+        Some(sev) if sev >= opts.fail_on => 1,
+        _ => 0,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_receipt(
+    input: &Path,
+    bytes: &[u8],
+    source_hash: &str,
+    format: Format,
+    ext_format: Option<&str>,
+    opts: &Opts,
+    ctx: &Ctx,
+    status: &str,
+    bundle_digest: &str,
+) -> Json {
+    let file_name = input
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut checks: Vec<Json> = ctx.checks.iter().map(|c| c.to_json()).collect();
+    // Deterministic order: severity desc, then id.
+    let sev_rank = |j: &Json| match j.get("severity").and_then(|s| s.as_str()) {
+        Some("blocker") => 0,
+        Some("high") => 1,
+        Some("warn") => 2,
+        _ => 3,
+    };
+    checks.sort_by(|a, b| {
+        sev_rank(a).cmp(&sev_rank(b)).then_with(|| {
+            a.get("id")
+                .and_then(|s| s.as_str())
+                .cmp(&b.get("id").and_then(|s| s.as_str()))
+        })
+    });
+    let mut detail_pairs = ctx.format_detail.clone();
+    detail_pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    Json::obj(vec![
+        ("bundle_digest", Json::s(bundle_digest)),
+        ("checks", Json::Arr(checks)),
+        ("errors", Json::Arr(ctx.errors.clone())),
+        ("errors_truncated", Json::u(ctx.errors_truncated)),
+        ("format_detail", Json::Obj(detail_pairs)),
+        (
+            "input",
+            Json::obj(vec![
+                ("bytes", Json::u(bytes.len() as u64)),
+                ("file_name", Json::s(&file_name)),
+                ("format_detected", Json::s(format.name())),
+                (
+                    "format_from_extension",
+                    ext_format.map(Json::s).unwrap_or(Json::Null),
+                ),
+                ("sha256", Json::s(source_hash)),
+            ]),
+        ),
+        ("losses", Json::Arr(ctx.losses.clone())),
+        (
+            "next_steps",
+            Json::Arr(ctx.next_steps.iter().map(|s| Json::s(s)).collect()),
+        ),
+        (
+            "options",
+            Json::obj(vec![
+                (
+                    "delimiter",
+                    opts.delimiter
+                        .map(|c| {
+                            Json::s(if c == '\t' {
+                                "tab"
+                            } else {
+                                // leak-free small string via match on common cases
+                                match c {
+                                    ',' => ",",
+                                    ';' => ";",
+                                    '|' => "|",
+                                    _ => "custom",
+                                }
+                            })
+                        })
+                        .unwrap_or(Json::s("auto")),
+                ),
+                (
+                    "encoding",
+                    opts.encoding
+                        .as_ref()
+                        .map(|e| Json::s(e))
+                        .unwrap_or(Json::s("auto")),
+                ),
+                ("fail_on", Json::s(opts.fail_on.name())),
+                ("include_hidden", Json::Bool(opts.include_hidden)),
+                ("include_original", Json::Bool(opts.include_original)),
+                ("max_cell_bytes", Json::u(opts.max_cell_bytes)),
+                ("max_rows", opts.max_rows.map(Json::u).unwrap_or(Json::Null)),
+                (
+                    "null_tokens",
+                    Json::Arr(opts.null_tokens.iter().map(|t| Json::s(t)).collect()),
+                ),
+            ]),
+        ),
+        (
+            "outputs",
+            Json::Arr(ctx.outputs.iter().map(|o| o.to_json()).collect()),
+        ),
+        ("schema_version", Json::s("ingestvet.receipt/1")),
+        ("see_also", Json::Arr(ctx.see_also.clone())),
+        ("status", Json::s(status)),
+        (
+            "tables",
+            Json::Arr(ctx.tables.iter().map(|t| t.to_json()).collect()),
+        ),
+        (
+            "tool",
+            Json::obj(vec![
+                ("name", Json::s("ingestvet")),
+                ("version", Json::s(VERSION)),
+            ]),
+        ),
+    ])
+}
+
+fn render_ingest_md(input: &Path, format: Format, status: &str, ctx: &Ctx) -> String {
+    let file_name = input
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut s = String::new();
+    s.push_str("# ingestvet bundle\n\n");
+    s.push_str(&format!(
+        "- Source: `{file_name}` (detected format: {})\n",
+        format.name()
+    ));
+    s.push_str(&format!("- Status: **{status}**\n"));
+    s.push_str(
+        "- Read `RECEIPT.json` first. It lists what is included, excluded, lost or transformed.\n",
+    );
+    match status {
+        "triaged_not_extracted" => {
+            s.push_str("- **Content was NOT extracted** (triage only). Do not claim to have read the source content.\n");
+        }
+        "incomplete" => {
+            s.push_str("- **This bundle is incomplete.** Do not treat it as the full data.\n");
+        }
+        "complete_with_warnings" => {
+            s.push_str("- Data is packed, but checks/losses in the receipt must be read before drawing conclusions.\n");
+        }
+        _ => {
+            s.push_str("- Data is packed completely per the receipt.\n");
+        }
+    }
+    if !ctx.tables.is_empty() {
+        s.push_str("\n## Tables\n\n");
+        for t in &ctx.tables {
+            if t.included {
+                s.push_str(&format!(
+                    "- `{}` ({}) -> `{}`: {} of {} rows{}\n",
+                    t.source_name,
+                    t.kind,
+                    t.output_file.as_deref().unwrap_or("-"),
+                    t.rows_out,
+                    t.rows_source,
+                    if t.hidden { " [hidden in source]" } else { "" }
+                ));
+            } else {
+                s.push_str(&format!(
+                    "- `{}` ({}) EXCLUDED ({}): {} rows not packed\n",
+                    t.source_name,
+                    t.kind,
+                    t.exclude_reason.as_deref().unwrap_or("excluded"),
+                    t.rows_excluded
+                ));
+            }
+        }
+    }
+    if !ctx.checks.is_empty() {
+        s.push_str("\n## Checks\n\n");
+        let mut checks: Vec<_> = ctx.checks.iter().collect();
+        checks.sort_by(|a, b| b.severity.cmp(&a.severity).then(a.id.cmp(&b.id)));
+        for c in checks {
+            s.push_str(&format!(
+                "- [{}] {} x{}: {}\n",
+                c.severity.name(),
+                c.id,
+                c.count,
+                c.message
+            ));
+        }
+    }
+    if !ctx.losses.is_empty() {
+        s.push_str("\n## Losses / exclusions\n\n");
+        for l in &ctx.losses {
+            let detail = l.get("detail").and_then(|d| d.as_str()).unwrap_or("");
+            let rec = l
+                .get("recoverable_by")
+                .and_then(|d| d.as_str())
+                .map(|r| format!(" (recoverable: {r})"))
+                .unwrap_or_default();
+            s.push_str(&format!("- {detail}{rec}\n"));
+        }
+    }
+    if !ctx.next_steps.is_empty() {
+        s.push_str("\n## Next steps\n\n");
+        for n in &ctx.next_steps {
+            s.push_str(&format!("- {n}\n"));
+        }
+    }
+    s.push_str("\nVerify this bundle any time with `ingestvet verify <bundle-dir>`.\n");
+    s
+}
+
+// ---------------- verify ----------------
+
+pub struct VerifyOutcome {
+    pub ok: bool,
+    pub failures: Vec<String>,
+    pub receipt: Option<Json>,
+}
+
+pub fn verify(bundle: &Path) -> VerifyOutcome {
+    let mut failures: Vec<String> = Vec::new();
+    let receipt_path = bundle.join("RECEIPT.json");
+    let receipt_text = match std::fs::read_to_string(&receipt_path) {
+        Ok(t) => t,
+        Err(e) => {
+            return VerifyOutcome {
+                ok: false,
+                failures: vec![format!("cannot read RECEIPT.json: {e}")],
+                receipt: None,
+            }
+        }
+    };
+    let receipt = match parse(&receipt_text) {
+        Ok((v, _)) => v,
+        Err(e) => {
+            return VerifyOutcome {
+                ok: false,
+                failures: vec![format!("RECEIPT.json is not valid JSON: {e}")],
+                receipt: None,
+            }
+        }
+    };
+    if receipt.get("schema_version").and_then(|v| v.as_str()) != Some("ingestvet.receipt/1") {
+        failures.push("schema_version is not ingestvet.receipt/1".to_string());
+    }
+    // Outputs: existence, hash, size, jsonl line counts + validity.
+    let outputs = receipt
+        .get("outputs")
+        .and_then(|o| o.as_arr().cloned())
+        .unwrap_or_default();
+    let mut digest_lines: Vec<(String, String)> = Vec::new();
+    let mut data_rows_sum: u64 = 0;
+    for o in &outputs {
+        let path = o.get("path").and_then(|p| p.as_str()).unwrap_or("");
+        let expected_hash = o.get("sha256").and_then(|p| p.as_str()).unwrap_or("");
+        let expected_bytes = o.get("bytes").and_then(|p| p.as_u64());
+        let kind = o.get("kind").and_then(|p| p.as_str()).unwrap_or("");
+        let full = bundle.join(path);
+        match std::fs::read(&full) {
+            Ok(bytes) => {
+                let hash = sha256_hex(&bytes);
+                if hash != expected_hash {
+                    failures.push(format!("{path}: sha256 mismatch (file was modified)"));
+                }
+                if expected_bytes != Some(bytes.len() as u64) {
+                    failures.push(format!("{path}: byte size mismatch"));
+                }
+                digest_lines.push((path.to_string(), expected_hash.to_string()));
+                if kind == "data" {
+                    if let Some(rows) = o.get("rows").and_then(|r| r.as_u64()) {
+                        data_rows_sum += rows;
+                        if path.ends_with(".jsonl") {
+                            let text = String::from_utf8_lossy(&bytes);
+                            let mut count = 0u64;
+                            for (i, line) in text.lines().enumerate() {
+                                if line.is_empty() {
+                                    continue;
+                                }
+                                count += 1;
+                                if parse(line).is_err() {
+                                    failures
+                                        .push(format!("{path}: line {} is not valid JSON", i + 1));
+                                    break;
+                                }
+                            }
+                            if count != rows {
+                                failures.push(format!(
+                                    "{path}: line count {count} != receipt rows {rows}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            Err(_) => failures.push(format!("{path}: missing from bundle")),
+        }
+    }
+    // bundle_digest recomputation (over receipt's declared list).
+    digest_lines.sort();
+    let digest_input: String = digest_lines
+        .iter()
+        .map(|(p, h)| format!("{p} {h}\n"))
+        .collect();
+    let recomputed = sha256_hex(digest_input.as_bytes());
+    if receipt.get("bundle_digest").and_then(|d| d.as_str()) != Some(recomputed.as_str()) {
+        failures.push("bundle_digest does not recompute from outputs list".to_string());
+    }
+    // Reconciliation per table + global.
+    let tables = receipt
+        .get("tables")
+        .and_then(|o| o.as_arr().cloned())
+        .unwrap_or_default();
+    let mut tables_rows_out: u64 = 0;
+    for t in &tables {
+        let name = t.get("source_name").and_then(|n| n.as_str()).unwrap_or("?");
+        let src = t.get("rows_source").and_then(|n| n.as_u64()).unwrap_or(0);
+        let out = t.get("rows_out").and_then(|n| n.as_u64()).unwrap_or(0);
+        let exc = t.get("rows_excluded").and_then(|n| n.as_u64()).unwrap_or(0);
+        let err = t.get("rows_errored").and_then(|n| n.as_u64()).unwrap_or(0);
+        if src != out + exc + err {
+            failures.push(format!(
+                "table '{name}': reconciliation fails ({src} != {out}+{exc}+{err})"
+            ));
+        }
+        tables_rows_out += out;
+    }
+    if !tables.is_empty() && data_rows_sum != tables_rows_out {
+        failures.push(format!(
+            "global reconciliation fails: data outputs rows {data_rows_sum} != tables rows_out {tables_rows_out}"
+        ));
+    }
+    VerifyOutcome {
+        ok: failures.is_empty(),
+        failures,
+        receipt: Some(receipt),
+    }
+}
+
+// ---------------- check (triage, no bundle written) ----------------
+
+pub fn check(input: &Path, opts: &Opts) -> Result<(Json, i32), Fail> {
+    let bytes = std::fs::read(input)
+        .map_err(|e| Fail::new(2, format!("cannot read {}: {e}", input.display())))?;
+    let format = detect(&bytes, input)?;
+    let ext = extension_of(input);
+    let ext_format = format_from_extension(&ext);
+    let mut ctx = Ctx::default();
+    if let Some(ef) = ext_format {
+        if ef != format.name() {
+            ctx.check(
+                "ING-FORMAT-MISMATCH",
+                Sev::Warn,
+                1,
+                vec![],
+                "extension suggests a different format than the content",
+            );
+        }
+    }
+    let mut tables_json: Vec<Json> = Vec::new();
+    match format {
+        Format::Xlsx => {
+            let wb = crate::xlsx::parse_workbook(&bytes)?;
+            ctx.detail("date1904", Json::Bool(wb.date1904));
+            ctx.detail("external_links", Json::u(wb.external_links));
+            let mut hidden = 0u64;
+            let mut hidden_names = Vec::new();
+            for meta in &wb.sheets {
+                let sheet = crate::xlsx::parse_sheet(&wb, meta)?;
+                let is_hidden = meta.state != "visible";
+                if is_hidden {
+                    hidden += 1;
+                    hidden_names.push(meta.name.clone());
+                }
+                tables_json.push(Json::obj(vec![
+                    ("hidden", Json::Bool(is_hidden)),
+                    ("kind", Json::s("sheet")),
+                    ("name", Json::s(&meta.name)),
+                    ("rows_estimate", Json::u(sheet.data_rows())),
+                    ("sheet_state", Json::s(&meta.state)),
+                ]));
+            }
+            if hidden > 0 && !opts.include_hidden {
+                ctx.check(
+                    "ING-XLSX-HIDDEN-SHEET",
+                    Sev::High,
+                    hidden,
+                    hidden_names,
+                    "hidden/veryHidden sheets would be excluded by default; use --include-hidden to pack them",
+                );
+            }
+        }
+        Format::Csv => {
+            let decoded = crate::textenc::decode(&bytes, opts.encoding.as_deref())
+                .map_err(|e| Fail::new(2, e))?;
+            crate::textenc::register(&mut ctx, &decoded);
+            let delim = opts
+                .delimiter
+                .or_else(|| crate::tabular::sniff_delimiter(&decoded.text))
+                .unwrap_or(',');
+            ctx.detail(
+                "delimiter",
+                Json::s(match delim {
+                    '\t' => "tab",
+                    ';' => ";",
+                    '|' => "|",
+                    _ => ",",
+                }),
+            );
+            let rows = crate::tabular::parse_csv(&decoded.text, delim);
+            let width = rows.first().map(|r| r.len()).unwrap_or(0);
+            let ragged = rows.iter().skip(1).filter(|r| r.len() != width).count() as u64;
+            if ragged > 0 {
+                ctx.check(
+                    "ING-CSV-RAGGED",
+                    Sev::High,
+                    ragged,
+                    vec![],
+                    "rows whose field count differs from the header",
+                );
+            }
+            tables_json.push(Json::obj(vec![
+                ("columns", Json::u(width as u64)),
+                ("kind", Json::s("file")),
+                (
+                    "name",
+                    Json::s(
+                        &input
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    ),
+                ),
+                (
+                    "rows_estimate",
+                    Json::u(rows.len().saturating_sub(1) as u64),
+                ),
+            ]));
+        }
+        Format::Json => {
+            let decoded = crate::textenc::decode(&bytes, opts.encoding.as_deref())
+                .map_err(|e| Fail::new(2, e))?;
+            crate::textenc::register(&mut ctx, &decoded);
+            match parse(decoded.text.trim()) {
+                Ok((v, report)) => {
+                    if report.duplicate_count > 0 {
+                        ctx.check(
+                            "ING-JSON-DUPLICATE-KEY",
+                            Sev::High,
+                            report.duplicate_count,
+                            report.duplicate_keys.clone(),
+                            "duplicate object keys; last value would be kept",
+                        );
+                    }
+                    ctx.detail(
+                        "top_level",
+                        Json::s(match v {
+                            Json::Arr(_) => "array",
+                            Json::Obj(_) => "object",
+                            _ => "scalar",
+                        }),
+                    );
+                }
+                Err(e) => {
+                    return Err(Fail::new(3, format!("invalid JSON: {e}")));
+                }
+            }
+        }
+        Format::Jsonl => {
+            let decoded = crate::textenc::decode(&bytes, opts.encoding.as_deref())
+                .map_err(|e| Fail::new(2, e))?;
+            crate::textenc::register(&mut ctx, &decoded);
+            let mut bad = 0u64;
+            let mut total = 0u64;
+            for line in decoded.text.lines() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                total += 1;
+                if parse(line.trim()).is_err() {
+                    bad += 1;
+                }
+            }
+            if bad > 0 {
+                ctx.check(
+                    "ING-JSONL-BAD-LINE",
+                    Sev::High,
+                    bad,
+                    vec![],
+                    "lines that are not valid JSON",
+                );
+            }
+            ctx.detail("lines", Json::u(total));
+        }
+        Format::Txt => {
+            let decoded = crate::textenc::decode(&bytes, opts.encoding.as_deref())
+                .map_err(|e| Fail::new(2, e))?;
+            crate::textenc::register(&mut ctx, &decoded);
+            ctx.detail("lines", Json::u(decoded.text.lines().count() as u64));
+        }
+        Format::Sqlite => {
+            let wal_mode = bytes.get(18) == Some(&2) || bytes.get(19) == Some(&2);
+            let (conn, tmp, wal_present, wal_bytes) = crate::sqlitefmt::open_copy(input, &bytes)?;
+            let info = crate::sqlitefmt::inspect(&conn);
+            drop(conn);
+            let _ = std::fs::remove_dir_all(&tmp);
+            let info = info?;
+            ctx.detail("wal_present", Json::Bool(wal_present));
+            ctx.detail("wal_bytes", Json::u(wal_bytes));
+            ctx.detail("wal_mode", Json::Bool(wal_mode));
+            ctx.detail("freelist_count", Json::u(info.freelist_count));
+            ctx.detail("integrity_check", Json::s(&info.integrity));
+            if wal_present {
+                ctx.check(
+                    "ING-SQLITE-WAL-PRESENT",
+                    Sev::Warn,
+                    1,
+                    vec![],
+                    "newest rows live partly in the -wal sidecar",
+                );
+            } else if wal_mode {
+                ctx.check(
+                    "ING-SQLITE-WAL-MISSING",
+                    Sev::High,
+                    1,
+                    vec![],
+                    "WAL-mode database without -wal sidecar; data may miss newest transactions",
+                );
+            }
+            if info.freelist_count > 0 {
+                ctx.check(
+                    "ING-SQLITE-FREELIST",
+                    Sev::Warn,
+                    info.freelist_count,
+                    vec![],
+                    "freelist pages may retain deleted row content",
+                );
+            }
+            for (name, kind, rows) in &info.tables {
+                tables_json.push(Json::obj(vec![
+                    ("kind", Json::s(kind)),
+                    ("name", Json::s(name)),
+                    ("rows_estimate", Json::u(*rows)),
+                ]));
+            }
+        }
+        Format::Pdf => {
+            let t = crate::pdffmt::triage(&bytes);
+            ctx.detail("pdf", crate::pdffmt::triage_json(&t));
+            ctx.status_override = Some("triaged_not_extracted".to_string());
+            if t.scanned_suspect {
+                ctx.check(
+                    "ING-PDF-SCANNED-SUSPECT",
+                    Sev::High,
+                    1,
+                    vec![],
+                    "no text layer but page images present: likely a scan; OCR required",
+                );
+            }
+            if t.encrypted {
+                ctx.check(
+                    "ING-PDF-ENCRYPTED",
+                    Sev::High,
+                    1,
+                    vec![],
+                    "PDF is encrypted",
+                );
+            }
+        }
+    }
+    let mut detail_pairs = ctx.format_detail.clone();
+    detail_pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    let exit = match ctx.max_severity() {
+        Some(sev) if sev >= Sev::High => 1,
+        _ => 0,
+    };
+    let obj = Json::obj(vec![
+        (
+            "checks_preview",
+            Json::Arr(ctx.checks.iter().map(|c| c.to_json()).collect()),
+        ),
+        ("format_detail", Json::Obj(detail_pairs)),
+        (
+            "input",
+            Json::obj(vec![
+                ("bytes", Json::u(bytes.len() as u64)),
+                (
+                    "file_name",
+                    Json::s(
+                        &input
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    ),
+                ),
+                ("format_detected", Json::s(format.name())),
+                (
+                    "format_from_extension",
+                    ext_format.map(Json::s).unwrap_or(Json::Null),
+                ),
+                ("sha256", Json::s(&sha256_hex(&bytes))),
+            ]),
+        ),
+        ("tables", Json::Arr(tables_json)),
+        (
+            "would_status",
+            Json::s(
+                ctx.status_override
+                    .as_deref()
+                    .unwrap_or(match ctx.max_severity() {
+                        Some(Sev::Warn) | Some(Sev::High) => "complete_with_warnings",
+                        Some(Sev::Blocker) => "incomplete",
+                        _ => "complete",
+                    }),
+            ),
+        ),
+    ]);
+    Ok((obj, exit))
+}
+
+pub fn read_receipt(bundle: &Path) -> Result<Json, Fail> {
+    let text = std::fs::read_to_string(bundle.join("RECEIPT.json")).map_err(|e| {
+        Fail::new(
+            2,
+            format!("cannot read {}/RECEIPT.json: {e}", bundle.display()),
+        )
+    })?;
+    let (v, _) = parse(&text).map_err(|e| Fail::new(4, format!("RECEIPT.json invalid: {e}")))?;
+    Ok(v)
+}
+
+/// Human summary of a receipt (also used by MCP ingest_pack).
+pub fn receipt_summary(receipt: &Json) -> String {
+    let mut s = String::new();
+    let status = receipt
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("?");
+    let input = receipt.get("input");
+    let name = input
+        .and_then(|i| i.get("file_name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("?");
+    let fmt = input
+        .and_then(|i| i.get("format_detected"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("?");
+    s.push_str(&format!("{name} ({fmt}) -> {status}\n"));
+    if let Some(tables) = receipt.get("tables").and_then(|t| t.as_arr()) {
+        for t in tables {
+            let n = t.get("source_name").and_then(|v| v.as_str()).unwrap_or("?");
+            let included = t.get("included").and_then(|v| v.as_bool()).unwrap_or(true);
+            let out = t.get("rows_out").and_then(|v| v.as_u64()).unwrap_or(0);
+            let src = t.get("rows_source").and_then(|v| v.as_u64()).unwrap_or(0);
+            if included {
+                s.push_str(&format!("  table {n}: {out}/{src} rows\n"));
+            } else {
+                let reason = t
+                    .get("exclude_reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("excluded");
+                s.push_str(&format!("  table {n}: EXCLUDED ({reason}), {src} rows\n"));
+            }
+        }
+    }
+    if let Some(checks) = receipt.get("checks").and_then(|t| t.as_arr()) {
+        for c in checks {
+            s.push_str(&format!(
+                "  [{}] {} x{}: {}\n",
+                c.get("severity").and_then(|v| v.as_str()).unwrap_or("?"),
+                c.get("id").and_then(|v| v.as_str()).unwrap_or("?"),
+                c.get("count").and_then(|v| v.as_u64()).unwrap_or(0),
+                c.get("message").and_then(|v| v.as_str()).unwrap_or("")
+            ));
+        }
+    }
+    if let Some(d) = receipt.get("bundle_digest").and_then(|v| v.as_str()) {
+        s.push_str(&format!("  bundle_digest: {d}\n"));
+    }
+    s
+}

@@ -1,0 +1,150 @@
+name: Release
+
+# Pushing a v* tag builds five platform archives, checksums them with
+# SHA256, and publishes a GitHub Release. The tag must match the
+# version in Cargo.toml.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x86_64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bin: ingestvet
+          - label: linux-arm64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            bin: ingestvet
+          - label: macos-arm64
+            os: macos-26
+            target: aarch64-apple-darwin
+            bin: ingestvet
+          - label: macos-x86_64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            bin: ingestvet
+          - label: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin: ingestvet.exe
+    env:
+      TAG: ${{ github.ref_name }}
+      LABEL: ${{ matrix.label }}
+      TARGET: ${{ matrix.target }}
+      BIN: ${{ matrix.bin }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate tag matches Cargo.toml version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "(.*)"/\1/')"
+          echo "tag=$TAG cargo_version=$version"
+          test "$TAG" = "v$version"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Test
+        shell: bash
+        run: cargo test --locked --target "$TARGET"
+      - name: Build release
+        shell: bash
+        run: cargo build --release --locked --target "$TARGET"
+      - name: Smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="target/$TARGET/release/$BIN"
+          test "$("$bin" --version)" = "ingestvet ${TAG#v}"
+          "$bin" demo --out smoke-demo
+          "$bin" verify smoke-demo/bundles/hidden
+          set +e
+          "$bin" pack smoke-demo/samples/hidden.xlsx --out smoke-bundle
+          code=$?
+          set -e
+          test "$code" -eq 1
+          grep -q ING-XLSX-HIDDEN-SHEET smoke-bundle/RECEIPT.json
+      - name: Stage package
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="ingestvet-$TAG-$LABEL"
+          mkdir -p dist "$stage"
+          cp "target/$TARGET/release/$BIN" "$stage/"
+          cp LICENSE README.md README.zh-CN.md "$stage/"
+          ls -la "$stage"
+      - name: Archive (tar.gz)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -czf "dist/ingestvet-$TAG-$LABEL.tar.gz" "ingestvet-$TAG-$LABEL"
+          tar -tzf "dist/ingestvet-$TAG-$LABEL.tar.gz"
+      - name: Archive (zip)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Compress-Archive -Path "ingestvet-$env:TAG-$env:LABEL" -DestinationPath "dist/ingestvet-$env:TAG-$env:LABEL.zip" -Force
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.label }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: publish release assets
+    needs: build
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Assemble, checksum, upload and verify
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -la dist
+          archives=(
+            "ingestvet-$TAG-linux-x86_64.tar.gz"
+            "ingestvet-$TAG-linux-arm64.tar.gz"
+            "ingestvet-$TAG-macos-arm64.tar.gz"
+            "ingestvet-$TAG-macos-x86_64.tar.gz"
+            "ingestvet-$TAG-windows-x86_64.zip"
+          )
+          for archive in "${archives[@]}"; do
+            test -s "dist/$archive"
+          done
+          (cd dist && sha256sum "${archives[@]}" > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          gh release create "$TAG" \
+            dist/ingestvet-"$TAG"-linux-x86_64.tar.gz \
+            dist/ingestvet-"$TAG"-linux-arm64.tar.gz \
+            dist/ingestvet-"$TAG"-macos-arm64.tar.gz \
+            dist/ingestvet-"$TAG"-macos-x86_64.tar.gz \
+            dist/ingestvet-"$TAG"-windows-x86_64.zip \
+            dist/SHA256SUMS.txt \
+            --title "ingestvet $TAG" \
+            --notes "Before you feed that file to an agent: deterministic pack + receipt. See README.md and CHANGELOG.md. Verify downloads against SHA256SUMS.txt."
+          gh release view "$TAG"

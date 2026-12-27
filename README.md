@@ -1,0 +1,174 @@
+# ingestvet
+
+**Before you feed that file to an agent, pack it deterministically and get a receipt.**
+
+[中文 README](README.zh-CN.md)
+
+Agents rarely fail by reading nothing. They fail by reading the wrong
+thing — only the visible sheets, a stale formula cache, GBK decoded as
+UTF-8 garbage, an 18-digit order number rounded to `...000`, a SQLite
+copy missing its `-wal` — and then reporting success. ingestvet packs
+the file into JSONL plus a machine-readable `RECEIPT.json` that states
+what is included, what was excluded, what was lost and what was
+transformed, with row counts that must reconcile. The agent reads the
+receipt first; if the receipt says incomplete, the agent may not claim
+it read everything.
+
+```console
+$ ingestvet demo                 # 16 samples: hidden sheets, GBK, WAL, ...
+$ ingestvet check sales.xlsx     # triage only, writes nothing
+$ ingestvet pack sales.xlsx --out bundle/
+sales.xlsx (xlsx) -> complete_with_warnings
+  table Q1: 1204/1204 rows
+  table 内部成本: EXCLUDED (hidden_sheet_default), 87 rows
+  [high] ING-XLSX-HIDDEN-SHEET x1: hidden/veryHidden sheets excluded ...
+$ ingestvet verify bundle/       # hashes + row counts + reconciliation
+```
+
+Exit code `1` is not a crash: it means "packed, but read the receipt
+before using the data".
+
+## Formats
+
+Detected by content, not extension (mismatch is registered):
+
+| Format | Output |
+|---|---|
+| xlsx | one `data/<sheet>.jsonl` per included sheet + `<sheet>.formulas.jsonl` sidecar |
+| csv / tsv / psv | one `.jsonl` (encoding + delimiter sniffed) |
+| sqlite (`.db`/`.sqlite`/`.sqlite3`) | one `.jsonl` per table/view |
+| json | top-level array → `.jsonl`; otherwise normalized `.json` |
+| jsonl / ndjson | normalized `.jsonl`, bad lines located and counted |
+| txt / md / log | normalized UTF-8/LF `.txt` |
+| pdf | **triage only** — `triage.json`, status always `triaged_not_extracted`; text is never extracted |
+
+## What the receipt guarantees
+
+- **Reconciliation**: every table satisfies
+  `rows_source = rows_out + rows_excluded + rows_errored`, or the
+  bundle is `incomplete` and only a `<out>.partial/` directory remains.
+- **No silent drops**: hidden sheets, truncated rows (`--max-rows`),
+  bad JSONL lines, oversized cells — everything not in the data files
+  is counted in the receipt with a reason and, where possible, the
+  flag that recovers it.
+- **Errors never become 0**: formula errors (`#DIV/0!`), formulas with
+  no cached value, and undecodable bytes become `null` plus an error
+  ledger entry. Output never contains bare `NaN`/`Infinity`.
+- **Deterministic**: same input + same options + same version →
+  byte-identical bundle, receipt included (no wall-clock fields,
+  sorted JSON keys, LF). `bundle_digest` hashes the output list;
+  `verify` catches any tampering (exit 4).
+- **Source untouched**: pack never modifies the input. SQLite is
+  copied (with its `-wal`) to a temp dir and opened read-only there —
+  no checkpointing your database.
+- **Receipt leaks nothing**: locations are coordinates
+  (`Sheet1!C42`, `line 128`), never cell values.
+
+Highlights per format: xlsx hidden/veryHidden sheets are
+excluded-but-registered by default (`--include-hidden` packs them,
+flagged); percent columns stay fractions (`0.125`, with a
+`number_format_hint: percent` warning — never rescaled); date serials
+become ISO 8601. CSV encoding is sniffed (UTF-8/UTF-16 BOM, then
+GB18030 vs Big5 scored) with confidence in the receipt; long-digit and
+leading-zero values stay strings; ragged rows are kept (padded /
+`_extra`) and registered; formula-shaped cells are warned about and
+kept verbatim. JSON duplicate keys are registered (last wins) and
+big integers keep their original literal. SQLite WAL
+presence/absence, freelist count and `integrity_check` are
+registered; a WAL-mode database packed without its `-wal` sidecar is
+a high-severity check, never a silent success.
+
+## Commands
+
+```
+ingestvet pack <input> --out <dir> [options]   pack + RECEIPT.json
+ingestvet check <input> [--json]               triage only, writes no bundle
+ingestvet verify <bundle-dir> [--json]         hashes / row counts / reconciliation
+ingestvet receipt <bundle-dir> [--json]        print receipt summary
+ingestvet demo [--out <dir>] [--force]         generate samples and pack each
+ingestvet mcp                                  MCP stdio server
+```
+
+Pack options: `--force`, `--include-hidden`, `--encoding <name>`,
+`--delimiter <c|tab>`, `--null-tokens <a,b,c>`, `--max-rows <n>`,
+`--max-cell-bytes <n>`, `--include-original`,
+`--fail-on <warn|high|blocker>`, `--json`. See `ingestvet --help`.
+
+Exit codes: `0` ok · `1` packed/triaged with checks at/above
+`--fail-on` (PDF/binary triage always exits 1, because nothing was
+extracted) · `2` usage/unsupported/output conflict · `3` pack failed
+or incomplete (`.partial` only) · `4` verify failed.
+
+MCP tools: `ingest_check`, `ingest_pack`, `ingest_verify`,
+`ingest_receipt`. Paths must be absolute; there is deliberately no
+force-overwrite through MCP. A ready-made agent skill lives in
+[`skills/ingestvet/SKILL.md`](skills/ingestvet/SKILL.md).
+
+## Non-goals
+
+- No OCR, no PDF text extraction, no docx/pptx.
+- No Parquet/Arrow, no Excel write-back. Output is JSONL/JSON/TXT +
+  receipt only.
+- No data cleaning: no dedupe, no filling, no guessing that
+  `"NULL"`/`"NA"` mean null (unless you pass `--null-tokens`), no
+  semantic type inference, no date guessing in CSV.
+- No LLM, no network, no upload. Local and deterministic.
+- Never repairs or rewrites the source file.
+
+## Family division of labor
+
+| Tool | Direction | Job |
+|---|---|---|
+| **ingestvet** | inbound (before the agent) | deterministic pack + receipt + verify |
+| [sendvet](https://github.com/xiaoyuzhou21/sendvet) | outbound (before sending) | deep leak check of Office files: hidden sheets/revisions/comments/macros/metadata |
+| [mojivet](https://github.com/xiaoyuzhou21/mojivet) | CSV repair | fix GBK mojibake, protect long numbers on write-back, audit/fix formula injection |
+| sqlitevet (planned) | outbound (before sharing a DB) | freelist/deleted-row deep check |
+
+ingestvet only *registers* these problems and points at the sibling
+tool in the receipt's `see_also`; it does not copy their checks.
+
+## Known limitations (MVP, stated plainly)
+
+- Files and tables are processed in memory (with hard caps: zip
+  expansion ≤ 512 MiB, JSON depth ≤ 512, JSONL line ≤ 16 MiB, cell
+  ≤ 1 MiB by default). Very large files need enough RAM; there is no
+  streaming mode yet.
+- xlsx: the first content row is treated as the header. Charts,
+  pivot caches and external-link data are not packed (external links
+  are counted; formula caches may be stale). Shared formulas are
+  recorded in the sidecar with their master cell reference rather
+  than translated per cell. Merged cells are not filled down.
+- csv: empty cells become `null`; `1.0` becomes the number `1.0`;
+  dates stay strings. Interior blank lines count as ragged rows.
+- sqlite: the temp copy is a snapshot — if another process is
+  actively writing the database during pack, copy the files yourself
+  first. Encrypted (SQLCipher) databases are rejected, not guessed.
+  `secure_delete` state is not reported (it is not stored in the
+  file). Deleted-content recovery is not attempted.
+- pdf triage is heuristic: page count comes from the page tree
+  `/Count` or page dictionaries (object streams are inflated), and
+  text-layer detection looks for text-showing operators. It is a
+  triage signal, not a parse.
+- Human-readable CLI output is English only in this version
+  (JSON field names are always English). No `--lang` yet.
+
+## Install
+
+Download a release archive for your platform and verify it against
+`SHA256SUMS.txt`, or build from source:
+
+```console
+$ cargo build --release
+```
+
+Dependencies are deliberately few: `encoding_rs` (GB18030/Big5
+tables), `flate2` (OOXML/PDF inflation) and `rusqlite` with bundled
+SQLite (the only reliable way to read WAL sidecars, views and
+`integrity_check` without touching the source). The bundled engine
+makes the binary larger than its sibling tools: measured
+**1.91 MiB (1,999,440 bytes)** for the stripped Linux x86_64 release build.
+Everything else — JSON with duplicate-key/big-number awareness,
+SHA-256, zip/OOXML parsing, CSV, PDF triage, MCP, CLI — is
+hand-written on `std`, `#![forbid(unsafe_code)]`.
+
+MIT © Alejandro

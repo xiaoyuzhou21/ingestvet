@@ -1,0 +1,40 @@
+[package]
+name = "ingestvet"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+description = "Before you feed that file to an agent: deterministic pack + receipt. xlsx/csv/tsv/sqlite/json/jsonl/txt to JSONL with RECEIPT.json reconciliation; pdf triage only."
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/xiaoyuzhou21/ingestvet"
+keywords = ["cli", "agent", "xlsx", "csv", "sqlite"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "ingestvet"
+path = "src/main.rs"
+
+[lib]
+name = "ingestvet"
+path = "src/lib.rs"
+
+# Deliberately small dependency set:
+# - encoding_rs: WHATWG GB18030/Big5 decoders (tables too large to hand-roll).
+# - flate2: DEFLATE for OOXML parts and PDF stream triage.
+# - rusqlite (bundled): a real SQLite engine is the only reliable way to
+#   read WAL sidecars, views and integrity_check without modifying the
+#   source database. The bundled engine is why the binary is bigger than
+#   its sibling tools; the README reports the measured size honestly.
+# Everything else -- JSON (duplicate-key + big-number aware), SHA-256,
+# zip/OOXML parsing, CSV, PDF triage, MCP, CLI -- is hand-written on std.
+[dependencies]
+encoding_rs = "0.8.35"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
