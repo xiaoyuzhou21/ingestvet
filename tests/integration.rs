@@ -714,3 +714,87 @@ fn see_also_sqlitevet_is_planned() {
         Some("planned")
     );
 }
+
+#[test]
+fn xlsm_macro_comments_and_unpacked_parts_registered() {
+    // A macro workbook must not pack as if the sheets were the whole
+    // file: VBA, comments and chart/pivot parts are registered by
+    // part name only (comment text never reaches the receipt).
+    let dir = tmpdir("xlsm");
+    let parts: Vec<(String, Vec<u8>)> = vec![
+        (
+            "xl/workbook.xml".into(),
+            br#"<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#.to_vec(),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels".into(),
+            br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#.to_vec(),
+        ),
+        (
+            "xl/worksheets/sheet1.xml".into(),
+            br#"<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>name</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>alice</t></is></c></row></sheetData></worksheet>"#.to_vec(),
+        ),
+        ("xl/vbaProject.bin".into(), b"FAKE-VBA-BYTES".to_vec()),
+        (
+            "xl/comments1.xml".into(),
+            br#"<?xml version="1.0"?><comments><commentList><comment ref="A2"><text><t>SECRET-COMMENT-TEXT</t></text></comment></commentList></comments>"#.to_vec(),
+        ),
+        ("xl/charts/chart1.xml".into(), b"<chart/>".to_vec()),
+        (
+            "xl/pivotCache/pivotCacheRecords1.xml".into(),
+            b"<pivotCacheRecords/>".to_vec(),
+        ),
+    ];
+    let src = dir.join("macro.xlsm");
+    std::fs::write(&src, ingestvet::util::write_zip_stored(&parts)).unwrap();
+
+    // check preview mirrors pack and exits 1 (macro is high).
+    let (code, stdout, stderr) = run(&["check", src.to_str().unwrap(), "--json"]);
+    assert_eq!(code, 1, "{stdout} {stderr}");
+    assert!(stdout.contains("ING-XLSX-MACRO-PRESENT"), "{stdout}");
+    assert!(stdout.contains("ING-XLSX-COMMENTS-NOT-PACKED"), "{stdout}");
+    assert!(!stdout.contains("SECRET-COMMENT-TEXT"), "{stdout}");
+
+    let out = dir.join("bundle");
+    let (code, stdout, stderr) = run(&[
+        "pack",
+        src.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 1, "{stdout} {stderr}");
+    let r = receipt(&out);
+    let ids = check_ids(&r);
+    for want in [
+        "ING-XLSX-MACRO-PRESENT",
+        "ING-XLSX-COMMENTS-NOT-PACKED",
+        "ING-XLSX-UNPACKED-PARTS",
+    ] {
+        assert!(ids.contains(&want.to_string()), "{want} missing: {ids:?}");
+    }
+    // .xlsm is a spreadsheet extension, not a format mismatch.
+    assert!(!ids.contains(&"ING-FORMAT-MISMATCH".to_string()), "{ids:?}");
+    assert_eq!(
+        r.get("input")
+            .and_then(|i| i.get("format_from_extension"))
+            .and_then(|v| v.as_str()),
+        Some("xlsx")
+    );
+    let detail = r.get("format_detail").unwrap();
+    assert_eq!(
+        detail.get("vba_macro_present").and_then(|v| v.as_bool()),
+        Some(true)
+    );
+    let unpacked = detail
+        .get("unpacked_parts")
+        .and_then(|v| v.as_arr())
+        .unwrap();
+    assert_eq!(unpacked.len(), 4);
+    // Sheet data still packs; comment text leaks nowhere.
+    let data = std::fs::read_to_string(out.join("data/Data.jsonl")).unwrap();
+    assert!(data.contains("alice"), "{data}");
+    let receipt_text = std::fs::read_to_string(out.join("RECEIPT.json")).unwrap();
+    assert!(!receipt_text.contains("SECRET-COMMENT-TEXT"));
+    let (code, stdout, _) = run(&["verify", out.to_str().unwrap()]);
+    assert_eq!(code, 0, "{stdout}");
+}

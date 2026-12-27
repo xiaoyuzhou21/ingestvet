@@ -35,6 +35,12 @@ pub struct Workbook {
     pub date1904: bool,
     pub external_links: u64,
     pub defined_names: u64,
+    /// Content-bearing parts ingestvet does not pack (VBA macros,
+    /// comments, charts, pivot caches, embeddings, ...), classified
+    /// so the receipt can register them instead of staying silent.
+    pub macro_parts: Vec<String>,
+    pub comment_parts: Vec<String>,
+    pub unpacked_parts: Vec<String>,
     pub parts: BTreeMap<String, Vec<u8>>,
 }
 
@@ -172,6 +178,48 @@ pub fn parse_workbook(bytes: &[u8]) -> Result<Workbook, Fail> {
         .filter(|k| k.starts_with("xl/externalLinks/") && k.ends_with(".xml"))
         .count() as u64;
 
+    // Classify content-bearing parts that are NOT packed. A macro
+    // workbook (.xlsm) or a workbook with comments/charts/pivot
+    // caches must not pack as if the sheets were the whole file:
+    // macros can change values, comments and pivot caches carry
+    // content the agent would otherwise never know existed.
+    // Part names only -- never their contents (receipt leaks nothing).
+    let mut macro_parts: Vec<String> = Vec::new();
+    let mut comment_parts: Vec<String> = Vec::new();
+    let mut unpacked_parts: Vec<String> = Vec::new();
+    for name in parts.keys() {
+        let n = name.as_str();
+        if n.contains("/_rels/") || n.ends_with(".rels") {
+            continue;
+        }
+        if n == "xl/vbaProject.bin"
+            || n == "xl/vbaProjectSignature.bin"
+            || n.starts_with("xl/macrosheets/")
+            || n.starts_with("xl/dialogsheets/")
+            || n.starts_with("xl/activeX/")
+        {
+            macro_parts.push(name.clone());
+        } else if (n.starts_with("xl/comments") && n.ends_with(".xml"))
+            || n.starts_with("xl/threadedComments/")
+            || n.starts_with("xl/persons/")
+        {
+            comment_parts.push(name.clone());
+        } else if n.starts_with("xl/charts/")
+            || n.starts_with("xl/pivotTables/")
+            || n.starts_with("xl/pivotCache/")
+            || n.starts_with("xl/drawings/")
+            || n.starts_with("xl/media/")
+            || n.starts_with("xl/embeddings/")
+            || n.starts_with("xl/queryTables/")
+            || n.starts_with("xl/slicers/")
+            || n.starts_with("xl/timelines/")
+            || n == "xl/connections.xml"
+            || n.starts_with("customXml/")
+        {
+            unpacked_parts.push(name.clone());
+        }
+    }
+
     Ok(Workbook {
         sheets,
         shared,
@@ -179,6 +227,9 @@ pub fn parse_workbook(bytes: &[u8]) -> Result<Workbook, Fail> {
         date1904,
         external_links,
         defined_names,
+        macro_parts,
+        comment_parts,
+        unpacked_parts,
         parts,
     })
 }
@@ -567,12 +618,76 @@ struct SheetCounts {
     long_text: u64,
 }
 
+/// Register unpacked workbook content (macros, comments, charts,
+/// pivot caches, embeddings, external links) as checks + losses.
+/// Shared by pack and check so the preview never understates pack.
+pub fn register_unpacked(ctx: &mut Ctx, wb: &Workbook) {
+    ctx.detail("vba_macro_present", Json::Bool(!wb.macro_parts.is_empty()));
+    ctx.detail("comment_parts", Json::u(wb.comment_parts.len() as u64));
+    let mut all_unpacked: Vec<String> = Vec::new();
+    all_unpacked.extend(wb.macro_parts.iter().cloned());
+    all_unpacked.extend(wb.comment_parts.iter().cloned());
+    all_unpacked.extend(wb.unpacked_parts.iter().cloned());
+    ctx.detail(
+        "unpacked_parts",
+        Json::Arr(all_unpacked.iter().map(|p| Json::s(p)).collect()),
+    );
+    if !wb.macro_parts.is_empty() {
+        ctx.check(
+            "ING-XLSX-MACRO-PRESENT",
+            Sev::High,
+            wb.macro_parts.len() as u64,
+            wb.macro_parts.clone(),
+            "VBA macro/ActiveX parts present; macros were NOT packed or executed, and cached cell values may depend on them",
+        );
+        ctx.loss(
+            "not_packed",
+            "VBA macro parts are not in this bundle (never executed)",
+            None,
+        );
+    }
+    if !wb.comment_parts.is_empty() {
+        ctx.check(
+            "ING-XLSX-COMMENTS-NOT-PACKED",
+            Sev::Warn,
+            wb.comment_parts.len() as u64,
+            wb.comment_parts.clone(),
+            "cell comments / threaded comments present; comment text was NOT packed",
+        );
+        ctx.loss("not_packed", "comment parts are not in this bundle", None);
+    }
+    if !wb.unpacked_parts.is_empty() {
+        ctx.check(
+            "ING-XLSX-UNPACKED-PARTS",
+            Sev::Warn,
+            wb.unpacked_parts.len() as u64,
+            wb.unpacked_parts.clone(),
+            "charts/pivot caches/drawings/media/embeddings/connections present; those parts were NOT packed (pivot caches can hold records beyond the sheets)",
+        );
+        ctx.loss(
+            "not_packed",
+            "chart/pivot/drawing/media/embedding/connection parts are not in this bundle",
+            None,
+        );
+    }
+    if wb.external_links > 0 {
+        ctx.check(
+            "ING-XLSX-EXTERNAL-LINKS",
+            Sev::Warn,
+            wb.external_links,
+            vec![],
+            "external workbook links present; linked data was NOT packed and formula caches may be stale",
+        );
+    }
+}
+
 pub fn pack_xlsx(ctx: &mut Ctx, bytes: &[u8], bundle_dir: &Path, opts: &Opts) -> Result<(), Fail> {
     let wb = parse_workbook(bytes)?;
     ctx.detail("date1904", Json::Bool(wb.date1904));
     ctx.detail("external_links", Json::u(wb.external_links));
     ctx.detail("defined_names", Json::u(wb.defined_names));
     ctx.detail("sheets_total", Json::u(wb.sheets.len() as u64));
+    register_unpacked(ctx, &wb);
     ctx.see_also(
         "sendvet",
         "deep-check hidden content/leaks in this xlsx before sending it to anyone",

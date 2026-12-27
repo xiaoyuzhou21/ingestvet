@@ -19,7 +19,7 @@ USAGE:
   ingestvet --help | --version
 
 FORMATS (detected by content, extension is only a hint):
-  xlsx, csv/tsv/psv, sqlite (db/sqlite/sqlite3), json, jsonl/ndjson, txt/md/log
+  xlsx/xlsm/xltm/xltx (macros registered, never executed), csv/tsv/psv, sqlite (db/sqlite/sqlite3), json, jsonl/ndjson, txt/md/log
   pdf: TRIAGE ONLY (pages/text-layer/scanned suspicion) -- text is never extracted
 
 PACK OPTIONS:

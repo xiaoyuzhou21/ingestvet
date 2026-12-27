@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.1
+
+- xlsx-family unpacked content is now registered instead of silent:
+  VBA macro/ActiveX parts (`ING-XLSX-MACRO-PRESENT`, high -- macros
+  are never packed or executed), cell/threaded comments
+  (`ING-XLSX-COMMENTS-NOT-PACKED`), charts/pivot caches/drawings/
+  media/embeddings/connections (`ING-XLSX-UNPACKED-PARTS`) and
+  external links (`ING-XLSX-EXTERNAL-LINKS`), in both `pack`
+  receipts and `check` previews. Part names land in
+  `format_detail.unpacked_parts` (plus `vba_macro_present` /
+  `comment_parts`); part contents never enter the receipt.
+- `.xlsm` / `.xltm` / `.xltx` are recognized spreadsheet extensions
+  (packed by content as xlsx, no format-mismatch warning).
+
 ## 0.1.0
 
 First release.

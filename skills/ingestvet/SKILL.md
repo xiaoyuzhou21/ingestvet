@@ -1,6 +1,6 @@
 ---
 name: ingestvet
-description: Pack a data file (xlsx/csv/tsv/sqlite/json/jsonl/txt; pdf triage only)
+description: Pack a data file (xlsx/xlsm/csv/tsv/sqlite/json/jsonl/txt; pdf triage only; macros registered, never executed)
   into deterministic JSONL + RECEIPT.json before feeding it to an agent.
   Use when a user hands you a spreadsheet/database/export to analyze.
 ---

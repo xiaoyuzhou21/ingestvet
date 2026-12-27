@@ -50,7 +50,7 @@ Detected by content, not extension (mismatch is registered):
 
 | Format | Output |
 |---|---|
-| xlsx | one `data/<sheet>.jsonl` per included sheet + `<sheet>.formulas.jsonl` sidecar |
+| xlsx / xlsm / xltm / xltx | one `data/<sheet>.jsonl` per included sheet + `<sheet>.formulas.jsonl` sidecar; VBA macros registered (`ING-XLSX-MACRO-PRESENT`, high), never executed |
 | csv / tsv / psv | one `.jsonl` (encoding + delimiter sniffed) |
 | sqlite (`.db`/`.sqlite`/`.sqlite3`) | one `.jsonl` per table/view |
 | json | top-level array → `.jsonl`; otherwise normalized `.json` |
@@ -149,9 +149,13 @@ tool in the receipt's `see_also`; it does not copy their checks.
   expansion ≤ 512 MiB, JSON depth ≤ 512, JSONL line ≤ 16 MiB, cell
   ≤ 1 MiB by default). Very large files need enough RAM; there is no
   streaming mode yet.
-- xlsx: the first content row is treated as the header. Charts,
-  pivot caches and external-link data are not packed (external links
-  are counted; formula caches may be stale). Shared formulas are
+- xlsx/xlsm: the first content row is treated as the header. VBA
+  macros, comments, charts, pivot caches, drawings/media/embeddings
+  and external-link data are not packed, but each present part is
+  registered by name (`ING-XLSX-MACRO-PRESENT` /
+  `ING-XLSX-COMMENTS-NOT-PACKED` / `ING-XLSX-UNPACKED-PARTS` /
+  `ING-XLSX-EXTERNAL-LINKS`; part names in
+  `format_detail.unpacked_parts`, never their contents). Shared formulas are
   recorded in the sidecar with their master cell reference rather
   than translated per cell. Merged cells are not filled down.
 - csv: empty cells become `null`; `1.0` becomes the number `1.0`;

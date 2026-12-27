@@ -931,6 +931,7 @@ pub fn check(input: &Path, opts: &Opts) -> Result<(Json, i32), Fail> {
                 let wb = crate::xlsx::parse_workbook(&bytes)?;
                 ctx.detail("date1904", Json::Bool(wb.date1904));
                 ctx.detail("external_links", Json::u(wb.external_links));
+                crate::xlsx::register_unpacked(&mut ctx, &wb);
                 let mut hidden = 0u64;
                 let mut hidden_names = Vec::new();
                 for meta in &wb.sheets {

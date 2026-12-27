@@ -36,7 +36,7 @@ pub fn extension_of(path: &Path) -> String {
 /// What the extension alone suggests (None = unknown extension).
 pub fn format_from_extension(ext: &str) -> Option<&'static str> {
     match ext {
-        "xlsx" => Some("xlsx"),
+        "xlsx" | "xlsm" | "xltm" | "xltx" => Some("xlsx"),
         "csv" | "tsv" | "psv" => Some("csv"),
         "json" => Some("json"),
         "jsonl" | "ndjson" => Some("jsonl"),
@@ -106,10 +106,10 @@ pub fn detect(bytes: &[u8], path: &Path) -> Result<Format, Fail> {
             "file has a SQLite extension but no SQLite header (encrypted/SQLCipher databases are not supported)",
         ));
     }
-    if ext == "xlsx" && !bytes.is_empty() {
+    if matches!(ext.as_str(), "xlsx" | "xlsm" | "xltm" | "xltx") && !bytes.is_empty() {
         return Err(Fail::new(
             2,
-            "file has .xlsx extension but is not a zip/OOXML package",
+            "file has a spreadsheet extension (.xlsx/.xlsm/.xltm/.xltx) but is not a zip/OOXML package",
         ));
     }
     if ext == "pdf" && !bytes.is_empty() {

@@ -1,6 +1,6 @@
 [package]
 name = "ingestvet"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.74"
 description = "Before you feed that file to an agent: deterministic pack + receipt. xlsx/csv/tsv/sqlite/json/jsonl/txt to JSONL with RECEIPT.json reconciliation; pdf triage only."

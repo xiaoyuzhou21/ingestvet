@@ -47,7 +47,7 @@ verify OK: bundle/
 
 | 格式 | 输出 |
 |---|---|
-| xlsx | 每张纳入的表一个 `data/<表>.jsonl` + 公式侧车 `<表>.formulas.jsonl` |
+| xlsx / xlsm / xltm / xltx | 每张纳入的表一个 `data/<表>.jsonl` + 公式侧车 `<表>.formulas.jsonl`；VBA 宏登记（`ING-XLSX-MACRO-PRESENT`，high），绝不执行 |
 | csv / tsv / psv | 一个 `.jsonl`（编码与分隔符自动嗅探） |
 | sqlite | 每表/视图一个 `.jsonl` |
 | json | 顶层数组转 `.jsonl`，否则规范化 `.json` |
@@ -128,8 +128,12 @@ ingestvet 只登记问题并在回执 `see_also` 指路，不复制兄弟工具�
 - 文件与表在内存中处理（有硬上限：zip 解压 ≤512 MiB、JSON 深度
   ≤512、JSONL 单行 ≤16 MiB、单格默认 ≤1 MiB）。超大文件需要足够
   内存，暂无流式模式。
-- xlsx：第一行有内容的行视为表头。图表、透视缓存、外部链接数据
-  不打包（外部链接只计数，公式缓存可能过期）。共享公式在侧车里
+- xlsx/xlsm：第一行有内容的行视为表头。VBA 宏、批注、图表、
+  透视缓存、绘图/媒体/嵌入对象与外部链接数据不打包，但每个在场
+  部件都按部件名登记（`ING-XLSX-MACRO-PRESENT` /
+  `ING-XLSX-COMMENTS-NOT-PACKED` / `ING-XLSX-UNPACKED-PARTS` /
+  `ING-XLSX-EXTERNAL-LINKS`；部件名在
+  `format_detail.unpacked_parts`，绝不含其内容）。共享公式在侧车里
   记录主单元格引用，不逐格翻译。合并单元格不向下填充。
 - csv：空单元格转 `null`；`1.0` 转数值 `1.0`；日期保持字符串；
   文件中间的空行算 ragged 行。
