@@ -176,3 +176,8 @@ Linux x86_64 release 实测 **1.91 MiB（1,999,440 字节）**。其余——带
 CLI——全部手写于 `std` 之上，`#![forbid(unsafe_code)]`。
 
 MIT © Alejandro
+
+## MCP Registry
+
+- MCP Registry name: `mcp-name: io.github.xiaoyuzhou21/ingestvet`
+- 作为 MCP 服务器运行 / Run as an MCP server (stdio): `ingestvet mcp`

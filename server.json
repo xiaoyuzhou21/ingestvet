@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.xiaoyuzhou21/ingestvet",
+  "title": "ingestvet",
+  "description": "Vet files before feeding agents: deterministic pack to JSONL with row-count receipt.",
+  "version": "0.1.3",
+  "repository": {
+    "url": "https://github.com/xiaoyuzhou21/ingestvet",
+    "source": "github",
+    "id": "1514141004"
+  },
+  "packages": [
+    {
+      "registryType": "cargo",
+      "identifier": "ingestvet",
+      "version": "0.1.3",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}
