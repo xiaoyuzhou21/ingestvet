@@ -5,11 +5,22 @@
 
 use crate::bundle;
 use crate::core::{Fail, Opts, Sev};
+use crate::i18n::{localize, Lang};
 use crate::json::{parse, Json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 fn tool_defs() -> Json {
+    let lang_prop = || {
+        Json::obj(vec![
+            (
+                "description",
+                Json::s("\"zh\" or \"en\" (default \"en\"): summary/error language / 摘要与错误信息语言"),
+            ),
+            ("enum", Json::Arr(vec![Json::s("zh"), Json::s("en")])),
+            ("type", Json::s("string")),
+        ])
+    };
     let path_prop = |desc: &str| {
         Json::obj(vec![
             ("description", Json::s(desc)),
@@ -24,7 +35,7 @@ fn tool_defs() -> Json {
             ),
             (
                 "description",
-                Json::s("Triage a data file before packing: detected format, encoding, tables/sheets (incl. hidden), WAL/freelist for sqlite, PDF triage, and preview checks. Writes nothing. Always run this first."),
+                Json::s("打包前先体检分诊一个数据文件（lang=\"zh\" 时摘要与错误为中文）。Triage a data file before packing: detected format, encoding, tables/sheets (incl. hidden), WAL/freelist for sqlite, PDF triage, and preview checks. Writes nothing. Always run this first."),
             ),
             (
                 "inputSchema",
@@ -32,10 +43,10 @@ fn tool_defs() -> Json {
                     ("additionalProperties", Json::Bool(false)),
                     (
                         "properties",
-                        Json::obj(vec![(
-                            "path",
-                            path_prop("Absolute path to the input file"),
-                        )]),
+                        Json::obj(vec![
+                            ("lang", lang_prop()),
+                            ("path", path_prop("Absolute path to the input file")),
+                        ]),
                     ),
                     ("required", Json::Arr(vec![Json::s("path")])),
                     ("type", Json::s("object")),
@@ -46,7 +57,7 @@ fn tool_defs() -> Json {
         Json::obj(vec![
             (
                 "description",
-                Json::s("Pack a data file (xlsx/csv/tsv/sqlite/json/jsonl/txt; pdf triage only) into a deterministic bundle: data/*.jsonl + RECEIPT.json + INGEST.md. After packing you MUST read the receipt: if status is not complete/complete_with_warnings, do not claim to have read the full data. Refuses to overwrite a non-empty out_dir."),
+                Json::s("把数据文件确定性打包 + 出回执（lang=\"zh\" 时 INGEST.md/摘要/错误为中文）。Pack a data file (xlsx/csv/tsv/sqlite/json/jsonl/txt; pdf triage only) into a deterministic bundle: data/*.jsonl + RECEIPT.json + INGEST.md. After packing you MUST read the receipt: if status is not complete/complete_with_warnings, do not claim to have read the full data. Refuses to overwrite a non-empty out_dir."),
             ),
             (
                 "inputSchema",
@@ -73,6 +84,7 @@ fn tool_defs() -> Json {
                                     ("type", Json::s("string")),
                                 ]),
                             ),
+                            ("lang", lang_prop()),
                             (
                                 "include_hidden",
                                 Json::obj(vec![
@@ -119,7 +131,7 @@ fn tool_defs() -> Json {
             ),
             (
                 "description",
-                Json::s("Verify a bundle: output hashes, JSONL row counts, reconciliation equations, bundle_digest."),
+                Json::s("校验一个包：输出哈希、行数、对账、bundle_digest。Verify a bundle: output hashes, JSONL row counts, reconciliation equations, bundle_digest."),
             ),
             (
                 "inputSchema",
@@ -127,10 +139,10 @@ fn tool_defs() -> Json {
                     ("additionalProperties", Json::Bool(false)),
                     (
                         "properties",
-                        Json::obj(vec![(
-                            "bundle_dir",
-                            path_prop("Absolute path to the bundle directory"),
-                        )]),
+                        Json::obj(vec![
+                            ("bundle_dir", path_prop("Absolute path to the bundle directory")),
+                            ("lang", lang_prop()),
+                        ]),
                     ),
                     ("required", Json::Arr(vec![Json::s("bundle_dir")])),
                     ("type", Json::s("object")),
@@ -145,7 +157,7 @@ fn tool_defs() -> Json {
             ),
             (
                 "description",
-                Json::s("Return the full RECEIPT.json of a bundle. Read this before reading packed data."),
+                Json::s("返回包的完整 RECEIPT.json 回执。Return the full RECEIPT.json of a bundle. Read this before reading packed data."),
             ),
             (
                 "inputSchema",
@@ -153,10 +165,10 @@ fn tool_defs() -> Json {
                     ("additionalProperties", Json::Bool(false)),
                     (
                         "properties",
-                        Json::obj(vec![(
-                            "bundle_dir",
-                            path_prop("Absolute path to the bundle directory"),
-                        )]),
+                        Json::obj(vec![
+                            ("bundle_dir", path_prop("Absolute path to the bundle directory")),
+                            ("lang", lang_prop()),
+                        ]),
                     ),
                     ("required", Json::Arr(vec![Json::s("bundle_dir")])),
                     ("type", Json::s("object")),
@@ -192,12 +204,26 @@ fn reject_unknown(args: &Json, allowed: &[&str]) -> Result<(), Fail> {
     Ok(())
 }
 
+fn lang_arg(args: &Json) -> Result<Lang, Fail> {
+    match args.get("lang") {
+        None => Ok(Lang::En),
+        Some(v) => v
+            .as_str()
+            .and_then(Lang::parse)
+            .ok_or_else(|| Fail::new(2, "lang must be 'zh' or 'en'")),
+    }
+}
+
 fn call_tool(name: &str, args: &Json) -> Result<Json, Fail> {
     match name {
         "ingest_check" => {
-            reject_unknown(args, &["path"])?;
+            reject_unknown(args, &["path", "lang"])?;
             let path = abs_path(args, "path")?;
-            let (obj, _exit) = bundle::check(&path, &Opts::default())?;
+            let opts = Opts {
+                lang: lang_arg(args)?,
+                ..Opts::default()
+            };
+            let (obj, _exit) = bundle::check(&path, &opts)?;
             Ok(obj)
         }
         "ingest_pack" => {
@@ -210,6 +236,7 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, Fail> {
                     "encoding",
                     "max_rows",
                     "fail_on",
+                    "lang",
                 ],
             )?;
             let path = abs_path(args, "path")?;
@@ -225,7 +252,10 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, Fail> {
             if out == path {
                 return Err(Fail::new(2, "out_dir must not be the input file"));
             }
-            let mut opts = Opts::default(); // force stays false via MCP
+            let mut opts = Opts {
+                lang: lang_arg(args)?,
+                ..Opts::default()
+            }; // force stays false via MCP
             if let Some(v) = args.get("include_hidden") {
                 opts.include_hidden = v
                     .as_bool()
@@ -288,24 +318,32 @@ fn call_tool(name: &str, args: &Json) -> Result<Json, Fail> {
                 ),
                 (
                     "summary",
-                    Json::s(&bundle::receipt_summary(&outcome.receipt)),
+                    Json::s(&bundle::receipt_summary_lang(&outcome.receipt, opts.lang)),
                 ),
             ]))
         }
         "ingest_verify" => {
-            reject_unknown(args, &["bundle_dir"])?;
+            reject_unknown(args, &["bundle_dir", "lang"])?;
+            let lang = lang_arg(args)?;
             let dir = abs_path(args, "bundle_dir")?;
             let outcome = bundle::verify(&dir);
             Ok(Json::obj(vec![
                 (
                     "failures",
-                    Json::Arr(outcome.failures.iter().map(|f| Json::s(f)).collect()),
+                    Json::Arr(
+                        outcome
+                            .failures
+                            .iter()
+                            .map(|f| Json::s(&localize(lang, f)))
+                            .collect(),
+                    ),
                 ),
                 ("ok", Json::Bool(outcome.ok)),
             ]))
         }
         "ingest_receipt" => {
-            reject_unknown(args, &["bundle_dir"])?;
+            reject_unknown(args, &["bundle_dir", "lang"])?;
+            let _ = lang_arg(args)?;
             let dir = abs_path(args, "bundle_dir")?;
             bundle::read_receipt(&dir)
         }
@@ -384,6 +422,7 @@ pub fn run_stdio() -> i32 {
                     .get("arguments")
                     .cloned()
                     .unwrap_or(Json::Obj(vec![]));
+                let err_lang = lang_arg(&args).unwrap_or(Lang::En);
                 match call_tool(&name, &args) {
                     Ok(value) => Some(rpc_result(
                         &id,
@@ -402,7 +441,7 @@ pub fn run_stdio() -> i32 {
                     Err(f) => {
                         let payload = Json::obj(vec![
                             ("code", Json::n(f.code as i64)),
-                            ("error", Json::s(&f.message)),
+                            ("error", Json::s(&localize(err_lang, &f.message))),
                             (
                                 "partial_dir",
                                 f.partial_dir

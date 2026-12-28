@@ -2,7 +2,7 @@
 
 **文件喂给 agent 之前，先确定性打包 + 出回执。**
 
-[English README](README.md)
+**🌐 语言 / Language：简体中文 · [English](README.en.md)**
 
 **安装：** 从 [Releases](https://github.com/xiaoyuzhou21/ingestvet/releases)
 下载预编译包（用 `SHA256SUMS.txt` 校验），或源码构建：
@@ -95,7 +95,7 @@ ingestvet mcp                               MCP stdio 服务
 pack 选项：`--force`、`--include-hidden`、`--encoding <名称>`、
 `--delimiter <字符|tab>`、`--null-tokens <a,b,c>`、`--max-rows <n>`、
 `--max-cell-bytes <n>`、`--include-original`、
-`--fail-on <warn|high|blocker>`、`--json`。详见 `ingestvet --help`。
+`--fail-on <warn|high|blocker>`、`--json`、`--lang <zh|en>`（界面/报告语言，任意位置，默认跟随 locale：`LC_ALL` > `LC_MESSAGES` > `LANG`，含 `zh` 用中文）。详见 `ingestvet --lang zh --help`。
 
 退出码：`0` 成功 · `1` 已打包/已分诊但有检查项达到 `--fail-on`
 （PDF/二进制分诊恒为 1，因为什么都没提取）· `2` 用法错误/不支持/
@@ -144,11 +144,23 @@ ingestvet 只登记问题并在回执 `see_also` 指路，不复制兄弟工具�
   （文件里没存）。不做已删内容恢复。
 - pdf 分诊是启发式：页数来自页树 `/Count` 或页面字典（会解压对象
   流），文本层靠文本算子存在性判断。只是分诊信号，不是解析。
-- 人类可读输出暂只有英文（JSON 字段名恒英文），暂无 `--lang`。
+- 人类可读输出支持中文（`--lang zh` 或中文 locale）：help、体检报告、错误与 `INGEST.md`；JSON 字段名、检查项 id 与 severity/status 值恒英文。
 
 ## 安装
 
-下载对应平台的 release 包并用 `SHA256SUMS.txt` 校验，或源码构建：
+下载对应平台的 release 包（当前版本 **v0.1.3**）并用 `SHA256SUMS.txt` 校验：
+
+| 平台 | 资产文件 |
+| --- | --- |
+| Linux（x86_64） | `ingestvet-v0.1.3-linux-x86_64.tar.gz` |
+| Linux（arm64） | `ingestvet-v0.1.3-linux-arm64.tar.gz` |
+| macOS（Apple Silicon，arm64） | `ingestvet-v0.1.3-macos-arm64.tar.gz` |
+| macOS（Intel，x86_64） | `ingestvet-v0.1.3-macos-x86_64.tar.gz` |
+| Windows（x86_64） | `ingestvet-v0.1.3-windows-x86_64.zip` |
+| 离线演示页 | `ingestvet-demo.html` |
+| 校验和 | `SHA256SUMS.txt` |
+
+或源码构建：
 
 ```console
 $ cargo build --release

@@ -5,6 +5,7 @@
 pub mod bundle;
 pub mod core;
 pub mod demo;
+pub mod i18n;
 pub mod json;
 pub mod jsonfmt;
 pub mod mcp;

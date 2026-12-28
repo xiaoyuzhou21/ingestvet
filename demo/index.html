@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ingestvet · 文件喂给 agent 之前先体检演示</title>
+<meta name="description" content="ingestvet 离线演示：合成样例的打包回执体检报告预览">
+<style>
+  :root{
+    --bg:#0c1210; --panel:#14201b; --panel2:#1b2c24; --text:#eef7f1; --muted:#9db8a9;
+    --accent:#5eead4; --accent2:#ffb454; --border:#2a4436; --code:#08110d; --radius:18px;
+    --warn:#ffd166; --high:#ff9e64; --blocker:#ff7a7a; --ok:#5eead4;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{margin:0;background:radial-gradient(900px 500px at 50% -10%,#1d3a2c 0%,var(--bg) 55%);
+    color:var(--text);font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;line-height:1.55}
+  .wrap{max-width:1060px;margin:0 auto;padding:20px 16px 36px}
+  header{text-align:center;padding:14px 0 6px}
+  .badge{display:inline-block;padding:3px 12px;border:1px solid var(--border);border-radius:999px;
+    color:var(--accent);font-size:12px;letter-spacing:.12em}
+  h1{margin:10px 0 4px;font-size:clamp(28px,6vw,44px)}
+  h1 .accent{color:var(--accent)}
+  .sub{color:var(--muted);margin:0 auto;max-width:640px;font-size:15px}
+  .notice{max-width:760px;margin:16px auto 0;padding:10px 14px;border:1px dashed #8a6a2f;
+    background:rgba(255,180,84,.08);border-radius:12px;color:#ffd9a0;font-size:13px;text-align:center}
+  .langbar{display:flex;justify-content:center;gap:8px;margin-top:14px}
+  .langbar button{appearance:none;border:1px solid var(--border);background:var(--panel2);color:var(--muted);
+    padding:8px 18px;border-radius:999px;font-size:14px;cursor:pointer;font-family:inherit;min-height:40px}
+  .langbar button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#06231c;font-weight:700}
+  .layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;margin-top:24px;align-items:start}
+  @media (max-width:820px){.layout{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:18px}
+  .panel + .panel{margin-top:16px}
+  .panel h2{margin:0 0 12px;font-size:16px}
+  .panel h2 .dot{color:var(--accent)}
+  .samples{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  @media (max-width:480px){.samples{grid-template-columns:1fr}}
+  .samples button{appearance:none;border:1px solid var(--border);background:var(--panel2);color:var(--muted);
+    padding:11px 10px;border-radius:12px;font-size:14px;cursor:pointer;font-family:inherit;text-align:left;min-height:44px}
+  .samples button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#06231c;font-weight:700}
+  .samples button small{display:block;font-size:12px;opacity:.75;font-weight:400}
+  .status{font-size:20px;font-weight:800;margin:2px 0 6px}
+  .status .code{font-size:13px;color:var(--muted);font-weight:600}
+  .meta{color:var(--muted);font-size:13px;margin-bottom:12px}
+  .check{border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-top:8px;background:var(--panel2)}
+  .check .sev{font-weight:800;font-size:12px;letter-spacing:.08em}
+  .sev-warn{color:var(--warn)} .sev-high{color:var(--high)} .sev-blocker{color:var(--blocker)} .sev-info{color:var(--accent)}
+  .check .id{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
+  .check .msg{color:var(--muted);font-size:13px;margin-top:2px}
+  .pass{color:var(--ok);font-weight:700}
+  .cmd{margin-top:12px}
+  .cmd-label{font-size:13px;color:var(--muted);margin-bottom:5px}
+  .cmd-row{display:flex;gap:8px}
+  .cmd-row code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;background:var(--code);border:1px solid var(--border);
+    border-radius:10px;padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;color:#c8f7e8}
+  .copy{flex:0 0 auto;appearance:none;border:1px solid var(--border);background:var(--panel2);color:var(--text);
+    border-radius:10px;padding:0 16px;font-size:14px;cursor:pointer;font-family:inherit;min-height:44px}
+  .hint{color:var(--muted);font-size:12px;margin:10px 0 0}
+  .steps{margin:0;padding-left:20px;color:var(--muted);font-size:14px}
+  .steps li{margin:6px 0}
+  .steps b{color:var(--text)}
+  footer{margin-top:30px;text-align:center;color:var(--muted);font-size:13px}
+  footer .repo{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--text)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="badge" data-zh="离线演示 · 单文件" data-en="Offline demo · single file">离线演示 · 单文件</span>
+    <h1>ingest<span class="accent">vet</span></h1>
+    <p class="sub" data-zh="文件喂给 agent 之前，先确定性打包 + 出回执：包含什么、排除了什么、丢了什么，全部写明，行数必须对账。" data-en="Before you feed that file to an agent: deterministic pack + receipt — what is included, excluded, lost or transformed, with row counts that must reconcile.">文件喂给 agent 之前，先确定性打包 + 出回执：包含什么、排除了什么、丢了什么，全部写明，行数必须对账。</p>
+    <p class="notice" data-zh="本页为 JS 近似预览，样例为合成数据；正式体检报告请以 CLI 生成的 RECEIPT.json 为准。" data-en="This page is a JS approximation preview with synthetic samples; the CLI-generated RECEIPT.json is the real report.">本页为 JS 近似预览，样例为合成数据；正式体检报告请以 CLI 生成的 RECEIPT.json 为准。</p>
+    <div class="langbar" role="group" aria-label="语言 / Language">
+      <button type="button" id="langZh" aria-pressed="true">中文</button>
+      <button type="button" id="langEn" aria-pressed="false">English</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section aria-label="样例与体检报告">
+      <div class="panel">
+        <h2><span class="dot">●</span> <span data-zh="选一个合成样例" data-en="Pick a synthetic sample">选一个合成样例</span></h2>
+        <div class="samples" id="samples"></div>
+        <p class="hint" data-zh="每个样例对应 CLI 内置 demo 的一类真实陷阱：隐藏表、GBK、WAL、扫描 PDF……" data-en="Each sample mirrors a real trap from the built-in CLI demo: hidden sheets, GBK, WAL, scanned PDF…">每个样例对应 CLI 内置 demo 的一类真实陷阱：隐藏表、GBK、WAL、扫描 PDF……</p>
+      </div>
+      <div class="panel">
+        <h2><span class="dot">●</span> <span data-zh="体检报告（回执摘要）" data-en="Check report (receipt summary)">体检报告（回执摘要）</span></h2>
+        <div class="status" id="statusLine"></div>
+        <div class="meta" id="metaLine"></div>
+        <div id="checks"></div>
+      </div>
+    </section>
+
+    <section aria-label="命令与原理">
+      <div class="panel">
+        <h2><span class="dot">●</span> <span data-zh="用 CLI 做正式体检" data-en="Run the real check with the CLI">用 CLI 做正式体检</span></h2>
+        <div class="cmd">
+          <div class="cmd-label" data-zh="1 · 查看用法（中文界面）" data-en="1 · Show usage (Chinese interface)">1 · 查看用法（中文界面）</div>
+          <div class="cmd-row"><code id="cmdHelp">ingestvet --lang zh --help</code><button type="button" class="copy" data-zh="复制" data-en="Copy" data-copy="cmdHelp">复制</button></div>
+        </div>
+        <div class="cmd">
+          <div class="cmd-label" data-zh="2 · 先分诊体检（不写包）" data-en="2 · Triage first (writes no bundle)">2 · 先分诊体检（不写包）</div>
+          <div class="cmd-row"><code id="cmdCheck">ingestvet check data.xlsx --lang zh</code><button type="button" class="copy" data-zh="复制" data-en="Copy" data-copy="cmdCheck">复制</button></div>
+        </div>
+        <div class="cmd">
+          <div class="cmd-label" data-zh="3 · 打包 + 回执" data-en="3 · Pack + receipt">3 · 打包 + 回执</div>
+          <div class="cmd-row"><code id="cmdPack">ingestvet pack data.xlsx --out bundle --lang zh</code><button type="button" class="copy" data-zh="复制" data-en="Copy" data-copy="cmdPack">复制</button></div>
+        </div>
+        <div class="cmd">
+          <div class="cmd-label" data-zh="4 · 复核包（哈希/行数/对账）" data-en="4 · Verify the bundle (hashes/rows/reconciliation)">4 · 复核包（哈希/行数/对账）</div>
+          <div class="cmd-row"><code id="cmdVerify">ingestvet verify bundle --lang zh</code><button type="button" class="copy" data-zh="复制" data-en="Copy" data-copy="cmdVerify">复制</button></div>
+        </div>
+        <div class="cmd">
+          <div class="cmd-label" data-zh="5 · 内置演示样例全打包" data-en="5 · Pack all built-in demo samples">5 · 内置演示样例全打包</div>
+          <div class="cmd-row"><code id="cmdDemo">ingestvet demo --out ingestvet-demo --lang zh</code><button type="button" class="copy" data-zh="复制" data-en="Copy" data-copy="cmdDemo">复制</button></div>
+        </div>
+        <p class="hint" data-zh="把 data.xlsx 换成你自己的文件路径即可；命令为固定示例文本，不含任何用户输入拼接。" data-en="Replace data.xlsx with your own file path; commands are fixed example text, never built from user input.">把 data.xlsx 换成你自己的文件路径即可；命令为固定示例文本，不含任何用户输入拼接。</p>
+      </div>
+
+      <div class="panel">
+        <h2><span class="dot">●</span> <span data-zh="它是怎么工作的" data-en="How it works">它是怎么工作的</span></h2>
+        <ol class="steps">
+          <li data-zh="按内容检测格式：扩展名只是提示，GBK/WAL/隐藏表都登记在案。" data-en="Detect format by content: the extension is only a hint; GBK, WAL and hidden sheets are all registered."><b>按内容检测格式</b>：扩展名只是提示，GBK/WAL/隐藏表都登记在案。</li>
+          <li data-zh="确定性打包成 JSONL：长数字保字符串、百分比不缩放、公式只用缓存值并登记。" data-en="Pack deterministically to JSONL: long numbers stay strings, percents are not rescaled, formulas use cached values and are registered."><b>确定性打包</b>：长数字保字符串、百分比不缩放、公式只用缓存值并登记。</li>
+          <li data-zh="出 RECEIPT.json 回执：包含/排除/丢失/变形全写明，行数对账 rows_source = rows_out + rows_excluded + rows_errored。" data-en="Emit RECEIPT.json: included/excluded/lost/transformed all stated; rows reconcile as rows_source = rows_out + rows_excluded + rows_errored."><b>出回执</b>：包含/排除/丢失/变形全写明，行数必须对账。</li>
+          <li data-zh="agent 先读回执再读数据；回执说不完整的，不许声称读全了。PDF 仅分诊、从不提取。" data-en="The agent reads the receipt before the data; if it says incomplete, it may not claim to have read everything. PDFs are triage-only, never extracted."><b>先读回执</b>：回执说不完整的，不许声称读全了；PDF 仅分诊。</li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div data-zh="ingestvet · 文件喂给 agent 之前先体检" data-en="ingestvet · vet the file before you feed it to an agent">ingestvet · 文件喂给 agent 之前先体检</div>
+    <div class="repo">github.com/xiaoyuzhou21/ingestvet</div>
+  </footer>
+</div>
+
+<script>
+"use strict";
+(function () {
+  var SAMPLES = [
+    { file: "hidden.xlsx", fmt: "xlsx", status: "complete_with_warnings", exit: 1,
+      name: { zh: "隐藏工作表", en: "Hidden sheet" },
+      tables: { zh: "表 可见表：120/120 行；表 内部成本：已排除（hidden_sheet_default），48 行", en: "table visible: 120/120 rows; table internal-costs: EXCLUDED (hidden_sheet_default), 48 rows" },
+      checks: [
+        { sev: "high", id: "ING-XLSX-HIDDEN-SHEET", count: 1,
+          zh: "hidden/veryHidden 工作表默认排除并已登记在此；修复建议：加 --include-hidden 重跑打包",
+          en: "hidden/veryHidden sheets excluded by default and registered here; re-run with --include-hidden to pack them" }
+      ] },
+    { file: "gbk.csv", fmt: "csv", status: "complete", exit: 0,
+      name: { zh: "GBK 编码 CSV", en: "GBK-encoded CSV" },
+      tables: { zh: "表 gbk：86/86 行（GB18030 解码，无乱码）", en: "table gbk: 86/86 rows (GB18030 decoded, no mojibake)" },
+      checks: [] },
+    { file: "orders.csv", fmt: "csv", status: "complete_with_warnings", exit: 0,
+      name: { zh: "长订单号 + 公式形单元格", en: "Long order numbers + formula-like cells" },
+      tables: { zh: "表 orders：500/500 行", en: "table orders: 500/500 rows" },
+      checks: [
+        { sev: "warn", id: "ING-CSV-LONG-NUMBER", count: 500,
+          zh: "长数字/前导零的值已保留为字符串，保护精度",
+          en: "long-digit / leading-zero values preserved as strings to protect precision" },
+        { sev: "warn", id: "ING-CSV-FORMULA-LIKE", count: 3,
+          zh: "形似电子表格公式的单元格；已原样保留为字符串（修复是 mojivet 的活）",
+          en: "cells that look like spreadsheet formulas; kept verbatim as strings (fixing is mojivet's job)" }
+      ] },
+    { file: "app.db", fmt: "sqlite", status: "complete_with_warnings", exit: 1,
+      name: { zh: "SQLite 带 -wal 旁车", en: "SQLite with -wal sidecar" },
+      tables: { zh: "表 events：10240/10240 行（.db 与 -wal 都读了）", en: "table events: 10240/10240 rows (both .db and -wal read)" },
+      checks: [
+        { sev: "high", id: "ING-SQLITE-WAL-PRESENT", count: 1,
+          zh: "最新行部分在 -wal 旁车文件里；只拷 .db 会丢行（本次打包两者都读了）",
+          en: "newest rows live partly in the -wal sidecar; copying only the .db file would lose rows (this pack read both)" },
+        { sev: "warn", id: "ING-SQLITE-FREELIST", count: 17,
+          zh: "freelist 页可能残留已删除行的内容；此处只登记数量",
+          en: "freelist pages may retain deleted row content; only the count is registered here" }
+      ] },
+    { file: "scan.pdf", fmt: "pdf", status: "triaged_not_extracted", exit: 1,
+      name: { zh: "扫描版 PDF", en: "Scanned PDF" },
+      tables: { zh: "无数据表：PDF 仅分诊，未提取任何内容", en: "No tables: PDF triage only, nothing extracted" },
+      checks: [
+        { sev: "high", id: "ING-PDF-SCANNED-SUSPECT", count: 1,
+          zh: "无文本层但有页面图像：疑似扫描件；需要 OCR，未提取任何内容",
+          en: "no text layer but page images present: likely a scan; OCR required, nothing was extracted" }
+      ] },
+    { file: "dup.json", fmt: "json", status: "complete_with_warnings", exit: 0,
+      name: { zh: "JSON 重复键 + 大整数", en: "JSON duplicate keys + big integers" },
+      tables: { zh: "表 dup：42/42 行", en: "table dup: 42/42 rows" },
+      checks: [
+        { sev: "warn", id: "ING-JSON-DUPLICATE-KEY", count: 2,
+          zh: "对象键重复；保留最后一个值，先前的值丢失",
+          en: "duplicate object keys; last value kept, earlier values lost" },
+        { sev: "info", id: "ING-JSON-BIG-NUMBER", count: 7,
+          zh: "超出 f64 精确范围的整数已保留原始字面量",
+          en: "integers beyond exact f64 range preserved as original literals" }
+      ] }
+  ];
+  var STATUS = {
+    zh: { complete: "通过（完整）", complete_with_warnings: "完整（有警告）", incomplete: "不完整", triaged_not_extracted: "仅分诊、未提取" },
+    en: { complete: "complete", complete_with_warnings: "complete_with_warnings", incomplete: "incomplete", triaged_not_extracted: "triaged_not_extracted" }
+  };
+  var SEV = {
+    zh: { info: "提示", warn: "警告", high: "严重", blocker: "阻断" },
+    en: { info: "info", warn: "warn", high: "high", blocker: "blocker" }
+  };
+  var state = { lang: "zh", sample: 0 };
+
+  var samplesEl = document.getElementById("samples");
+  SAMPLES.forEach(function (s, i) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("aria-pressed", i === 0 ? "true" : "false");
+    b.addEventListener("click", function () { state.sample = i; render(); });
+    samplesEl.appendChild(b);
+  });
+
+  function render() {
+    var lang = state.lang, s = SAMPLES[state.sample];
+    Array.prototype.forEach.call(samplesEl.children, function (b, i) {
+      var sm = SAMPLES[i];
+      b.setAttribute("aria-pressed", i === state.sample ? "true" : "false");
+      b.textContent = "";
+      b.appendChild(document.createTextNode(sm.name[lang]));
+      var small = document.createElement("small");
+      small.textContent = sm.file + " · " + STATUS[lang][sm.status];
+      b.appendChild(small);
+    });
+    document.getElementById("statusLine").textContent =
+      s.file + "（" + s.fmt + "）-> " + STATUS[lang][s.status] + " ";
+    var code = document.createElement("span");
+    code.className = "code";
+    code.textContent = (lang === "zh" ? "退出码 " : "exit ") + s.exit + " · " + s.status;
+    document.getElementById("statusLine").appendChild(code);
+    document.getElementById("metaLine").textContent = s.tables[lang];
+    var box = document.getElementById("checks");
+    box.textContent = "";
+    if (s.checks.length === 0) {
+      var p = document.createElement("div");
+      p.className = "pass";
+      p.textContent = lang === "zh" ? "✓ 体检通过：无警告/严重检查项" : "✓ Passed: no warn/high checks";
+      box.appendChild(p);
+    }
+    s.checks.forEach(function (c) {
+      var d = document.createElement("div");
+      d.className = "check";
+      var head = document.createElement("div");
+      var sev = document.createElement("span");
+      sev.className = "sev sev-" + c.sev;
+      sev.textContent = "[" + SEV[lang][c.sev] + "] ";
+      var id = document.createElement("span");
+      id.className = "id";
+      id.textContent = c.id + " x" + c.count;
+      head.appendChild(sev); head.appendChild(id);
+      var msg = document.createElement("div");
+      msg.className = "msg";
+      msg.textContent = c[lang];
+      d.appendChild(head); d.appendChild(msg);
+      box.appendChild(d);
+    });
+  }
+
+  function setLang(lang) {
+    state.lang = lang;
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    document.title = lang === "zh"
+      ? "ingestvet · 文件喂给 agent 之前先体检演示"
+      : "ingestvet · vet the file before you feed it to an agent — demo";
+    document.getElementById("langZh").setAttribute("aria-pressed", lang === "zh" ? "true" : "false");
+    document.getElementById("langEn").setAttribute("aria-pressed", lang === "en" ? "true" : "false");
+    var nodes = document.querySelectorAll("[data-zh][data-en]");
+    Array.prototype.forEach.call(nodes, function (el) {
+      el.textContent = el.getAttribute(lang === "zh" ? "data-zh" : "data-en");
+    });
+    render();
+  }
+  document.getElementById("langZh").addEventListener("click", function () { setLang("zh"); });
+  document.getElementById("langEn").addEventListener("click", function () { setLang("en"); });
+
+  var copyBtns = document.querySelectorAll("[data-copy]");
+  Array.prototype.forEach.call(copyBtns, function (btn) {
+    btn.addEventListener("click", function () {
+      var el = document.getElementById(btn.getAttribute("data-copy"));
+      if (!el) return;
+      var text = el.textContent.trim();
+      function done() {
+        btn.textContent = state.lang === "zh" ? "已复制 ✓" : "Copied ✓";
+        setTimeout(function () { btn.textContent = state.lang === "zh" ? "复制" : "Copy"; }, 1600);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () { fallback(); });
+      } else { fallback(); }
+      function fallback() {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); done(); }
+        catch (err) { btn.textContent = state.lang === "zh" ? "请长按复制" : "Long-press to copy"; }
+        document.body.removeChild(ta);
+      }
+    });
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

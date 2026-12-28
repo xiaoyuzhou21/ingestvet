@@ -1,6 +1,6 @@
 ---
 name: ingestvet
-description: Pack a data file (xlsx/xlsm/csv/tsv/sqlite/json/jsonl/txt; pdf triage only; macros registered, never executed)
+description: 文件喂给 agent 之前先确定性打包 + 出回执体检（--lang zh 中文报告）。Pack a data file (xlsx/xlsm/csv/tsv/sqlite/json/jsonl/txt; pdf triage only; macros registered, never executed)
   into deterministic JSONL + RECEIPT.json before feeding it to an agent.
   Use when a user hands you a spreadsheet/database/export to analyze.
 ---
@@ -11,7 +11,7 @@ Before analyzing a data file someone handed you, pack it and read the
 receipt. The receipt says what is included, excluded, lost or
 transformed — the data files alone don't.
 
-1. Triage first: `ingestvet check <file> --json`
+1. Triage first: `ingestvet check <file> --json` (human report: `--lang zh`)
    (hidden sheets? GBK encoding? WAL sidecar? scanned PDF?)
 2. Pack: `ingestvet pack <file> --out <dir> --json`
    Exit code 1 = checks at/above the fail threshold. That is not a

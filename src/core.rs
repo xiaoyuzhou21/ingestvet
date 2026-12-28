@@ -34,6 +34,9 @@ impl Sev {
 
 #[derive(Debug, Clone)]
 pub struct Opts {
+    /// Interface/report language (default English; the CLI resolves
+    /// `--lang`/locale into this).
+    pub lang: crate::i18n::Lang,
     pub include_hidden: bool,
     pub encoding: Option<String>,
     pub delimiter: Option<char>,
@@ -47,6 +50,7 @@ pub struct Opts {
 impl Default for Opts {
     fn default() -> Self {
         Opts {
+            lang: crate::i18n::Lang::En,
             include_hidden: false,
             encoding: None,
             delimiter: None,

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.3
+
+- 中文界面补齐：`--lang zh|en`（任意位置，含 `--help` 旁）显式优先，
+  未指定跟随 locale（`LC_ALL` > `LC_MESSAGES` > `LANG`，含 `zh` 用中文）；
+  help/check 体检报告/pack 回执摘要/verify/demo/错误信息与包内
+  `INGEST.md` 全中文（严重度：提示/警告/严重/阻断），全部
+  `ING-*` 检查项中文消息；JSON 字段名、检查项 id、severity/status
+  值与回执 `message` 保持英文（回执 options 新增 `lang`）。
+  MCP 四工具新增可选 `lang` 参数。新增离线演示页（中文默认 +
+  English 切换）并随 Release 发布；README 中文首屏（英文版移至
+  `README.en.md`）；Release 说明双语中文在前。
+  / Chinese interface: `--lang zh|en` (any position) wins over locale
+  (`LC_ALL` > `LC_MESSAGES` > `LANG`); help/reports/errors/INGEST.md
+  localized, JSON keys and receipt messages unchanged; MCP `lang`
+  argument; new offline demo page; Chinese-first README and notes.
+
 ## 0.1.2
 
 - Duplicate/empty/colliding column headers (csv, xlsx sheets, sqlite

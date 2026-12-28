@@ -1,9 +1,9 @@
 [package]
 name = "ingestvet"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 rust-version = "1.74"
-description = "Before you feed that file to an agent: deterministic pack + receipt. xlsx/csv/tsv/sqlite/json/jsonl/txt to JSONL with RECEIPT.json reconciliation; pdf triage only."
+description = "文件喂给 agent 之前先体检：确定性打包 + 回执（xlsx/csv/tsv/sqlite/json/jsonl/txt 转 JSONL，行数对账；pdf 仅分诊）/ Before you feed that file to an agent: deterministic pack + receipt"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/xiaoyuzhou21/ingestvet"

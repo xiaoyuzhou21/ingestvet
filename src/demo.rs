@@ -226,6 +226,14 @@ pub struct DemoEntry {
 }
 
 pub fn run_demo(out: &Path, force: bool) -> Result<Vec<DemoEntry>, Fail> {
+    run_demo_lang(out, force, crate::i18n::Lang::En)
+}
+
+pub fn run_demo_lang(
+    out: &Path,
+    force: bool,
+    lang: crate::i18n::Lang,
+) -> Result<Vec<DemoEntry>, Fail> {
     if out.exists() && !force {
         let nonempty = std::fs::read_dir(out).is_ok_and(|mut d| d.next().is_some());
         if nonempty {
@@ -441,6 +449,7 @@ pub fn run_demo(out: &Path, force: bool) -> Result<Vec<DemoEntry>, Fail> {
         let bundle_dir = bundles.join(&stem);
         let opts = Opts {
             force: true,
+            lang,
             ..Opts::default()
         };
         match bundle::pack(file, &bundle_dir, &opts) {

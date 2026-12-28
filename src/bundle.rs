@@ -3,6 +3,7 @@
 //! (hashes + row counts + reconciliation), receipt summary.
 
 use crate::core::{Ctx, Fail, Opts, Sev};
+use crate::i18n::{check_zh, localize, severity_zh, status_zh, Lang};
 use crate::json::{parse, Json};
 use crate::sha256::sha256_hex;
 use crate::sniff::{detect, extension_of, format_from_extension, Format};
@@ -183,7 +184,7 @@ pub fn pack(input: &Path, out: &Path, opts: &Opts) -> Result<PackOutcome, Fail> 
     };
 
     // INGEST.md (deterministic, derived from receipt content only).
-    let ingest_md = render_ingest_md(input, format, &status, &ctx);
+    let ingest_md = render_ingest_md(input, format, &status, &ctx, opts.lang);
     ctx.write_output(&partial, "INGEST.md", ingest_md.as_bytes(), None, "doc")
         .map_err(|e| Fail::new(3, e))?;
 
@@ -370,6 +371,7 @@ fn build_receipt(
                         .unwrap_or(Json::s("auto")),
                 ),
                 ("fail_on", Json::s(opts.fail_on.name())),
+                ("lang", Json::s(opts.lang.name())),
                 ("include_hidden", Json::Bool(opts.include_hidden)),
                 ("include_original", Json::Bool(opts.include_original)),
                 ("max_cell_bytes", Json::u(opts.max_cell_bytes)),
@@ -401,47 +403,94 @@ fn build_receipt(
     ])
 }
 
-fn render_ingest_md(input: &Path, format: Format, status: &str, ctx: &Ctx) -> String {
+fn render_ingest_md(input: &Path, format: Format, status: &str, ctx: &Ctx, lang: Lang) -> String {
+    let zh = lang.is_zh();
     let file_name = input
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut s = String::new();
-    s.push_str("# ingestvet bundle\n\n");
-    s.push_str(&format!(
-        "- Source: `{file_name}` (detected format: {})\n",
-        format.name()
-    ));
-    s.push_str(&format!("- Status: **{status}**\n"));
-    s.push_str(
-        "- Read `RECEIPT.json` first. It lists what is included, excluded, lost or transformed.\n",
-    );
-    match status {
-        "triaged_not_extracted" => {
+    if zh {
+        s.push_str("# ingestvet 数据包\n\n");
+        s.push_str(&format!(
+            "- 来源：`{file_name}`（检测格式：{}）\n",
+            format.name()
+        ));
+        s.push_str(&format!("- 状态：**{}**（{status}）\n", status_zh(status)));
+        s.push_str("- 先读 `RECEIPT.json`。它列明包含、排除、丢失与变形了什么。\n");
+    } else {
+        s.push_str("# ingestvet bundle\n\n");
+        s.push_str(&format!(
+            "- Source: `{file_name}` (detected format: {})\n",
+            format.name()
+        ));
+        s.push_str(&format!("- Status: **{status}**\n"));
+        s.push_str(
+            "- Read `RECEIPT.json` first. It lists what is included, excluded, lost or transformed.\n",
+        );
+    }
+    match (status, zh) {
+        ("triaged_not_extracted", false) => {
             s.push_str("- **Content was NOT extracted** (triage only). Do not claim to have read the source content.\n");
         }
-        "incomplete" => {
+        ("incomplete", false) => {
             s.push_str("- **This bundle is incomplete.** Do not treat it as the full data.\n");
         }
-        "complete_with_warnings" => {
+        ("complete_with_warnings", false) => {
             s.push_str("- Data is packed, but checks/losses in the receipt must be read before drawing conclusions.\n");
         }
-        _ => {
+        (_, false) => {
             s.push_str("- Data is packed completely per the receipt.\n");
+        }
+        ("triaged_not_extracted", true) => {
+            s.push_str("- **内容未提取**（仅分诊）。不要声称读过源内容。\n");
+        }
+        ("incomplete", true) => {
+            s.push_str("- **这个包不完整。**不要把它当完整数据。\n");
+        }
+        ("complete_with_warnings", true) => {
+            s.push_str("- 数据已打包，但下结论前必须先读回执里的检查项/损失。\n");
+        }
+        (_, true) => {
+            s.push_str("- 数据已按回执完整打包（体检通过）。\n");
         }
     }
     if !ctx.tables.is_empty() {
-        s.push_str("\n## Tables\n\n");
+        s.push_str(if zh {
+            "\n## 表\n\n"
+        } else {
+            "\n## Tables\n\n"
+        });
         for t in &ctx.tables {
             if t.included {
+                if zh {
+                    s.push_str(&format!(
+                        "- `{}`（{}）-> `{}`：{}/{} 行{}\n",
+                        t.source_name,
+                        t.kind,
+                        t.output_file.as_deref().unwrap_or("-"),
+                        t.rows_out,
+                        t.rows_source,
+                        if t.hidden { "［源中隐藏］" } else { "" }
+                    ));
+                } else {
+                    s.push_str(&format!(
+                        "- `{}` ({}) -> `{}`: {} of {} rows{}\n",
+                        t.source_name,
+                        t.kind,
+                        t.output_file.as_deref().unwrap_or("-"),
+                        t.rows_out,
+                        t.rows_source,
+                        if t.hidden { " [hidden in source]" } else { "" }
+                    ));
+                }
+            } else if zh {
                 s.push_str(&format!(
-                    "- `{}` ({}) -> `{}`: {} of {} rows{}\n",
+                    "- `{}`（{}）已排除（{}）：{} 行未打包\n",
                     t.source_name,
                     t.kind,
-                    t.output_file.as_deref().unwrap_or("-"),
-                    t.rows_out,
-                    t.rows_source,
-                    if t.hidden { " [hidden in source]" } else { "" }
+                    t.exclude_reason.as_deref().unwrap_or("excluded"),
+                    t.rows_excluded
                 ));
             } else {
                 s.push_str(&format!(
@@ -455,38 +504,70 @@ fn render_ingest_md(input: &Path, format: Format, status: &str, ctx: &Ctx) -> St
         }
     }
     if !ctx.checks.is_empty() {
-        s.push_str("\n## Checks\n\n");
+        s.push_str(if zh {
+            "\n## 体检检查项\n\n"
+        } else {
+            "\n## Checks\n\n"
+        });
         let mut checks: Vec<_> = ctx.checks.iter().collect();
         checks.sort_by(|a, b| b.severity.cmp(&a.severity).then(a.id.cmp(&b.id)));
         for c in checks {
-            s.push_str(&format!(
-                "- [{}] {} x{}: {}\n",
-                c.severity.name(),
-                c.id,
-                c.count,
-                c.message
-            ));
+            if zh {
+                s.push_str(&format!(
+                    "- [{}] {} x{}：{}\n",
+                    severity_zh(c.severity.name()),
+                    c.id,
+                    c.count,
+                    check_zh(&c.id, &c.message)
+                ));
+            } else {
+                s.push_str(&format!(
+                    "- [{}] {} x{}: {}\n",
+                    c.severity.name(),
+                    c.id,
+                    c.count,
+                    c.message
+                ));
+            }
         }
     }
     if !ctx.losses.is_empty() {
-        s.push_str("\n## Losses / exclusions\n\n");
+        s.push_str(if zh {
+            "\n## 损失 / 排除\n\n"
+        } else {
+            "\n## Losses / exclusions\n\n"
+        });
         for l in &ctx.losses {
             let detail = l.get("detail").and_then(|d| d.as_str()).unwrap_or("");
-            let rec = l
-                .get("recoverable_by")
-                .and_then(|d| d.as_str())
-                .map(|r| format!(" (recoverable: {r})"))
-                .unwrap_or_default();
-            s.push_str(&format!("- {detail}{rec}\n"));
+            let rec = l.get("recoverable_by").and_then(|d| d.as_str());
+            if zh {
+                let rec = rec
+                    .map(|r| format!("（{}）", localize(lang, r)))
+                    .unwrap_or_default();
+                s.push_str(&format!("- {}{rec}\n", localize(lang, detail)));
+            } else {
+                let rec = rec
+                    .map(|r| format!(" (recoverable: {r})"))
+                    .unwrap_or_default();
+                s.push_str(&format!("- {detail}{rec}\n"));
+            }
         }
     }
     if !ctx.next_steps.is_empty() {
-        s.push_str("\n## Next steps\n\n");
+        s.push_str(if zh {
+            "\n## 下一步（修复建议）\n\n"
+        } else {
+            "\n## Next steps\n\n"
+        });
         for n in &ctx.next_steps {
-            s.push_str(&format!("- {n}\n"));
+            s.push_str(&format!("- {}\n", localize(lang, n)));
         }
     }
-    s.push_str("\nVerify this bundle any time with `ingestvet verify <bundle-dir>`.\n");
+    if zh {
+        s.push_str("\n随时用 `ingestvet verify <包目录>` 复核这个包。\n");
+    } else {
+        s.push_str("\nVerify this bundle any time with `ingestvet verify <bundle-dir>`.\n");
+    }
     s
 }
 
@@ -1247,6 +1328,11 @@ pub fn read_receipt(bundle: &Path) -> Result<Json, Fail> {
 
 /// Human summary of a receipt (also used by MCP ingest_pack).
 pub fn receipt_summary(receipt: &Json) -> String {
+    receipt_summary_lang(receipt, Lang::En)
+}
+
+pub fn receipt_summary_lang(receipt: &Json, lang: Lang) -> String {
+    let zh = lang.is_zh();
     let mut s = String::new();
     let status = receipt
         .get("status")
@@ -1261,7 +1347,14 @@ pub fn receipt_summary(receipt: &Json) -> String {
         .and_then(|i| i.get("format_detected"))
         .and_then(|v| v.as_str())
         .unwrap_or("?");
-    s.push_str(&format!("{name} ({fmt}) -> {status}\n"));
+    if zh {
+        s.push_str(&format!(
+            "{name}（{fmt}）-> {}（{status}）\n",
+            status_zh(status)
+        ));
+    } else {
+        s.push_str(&format!("{name} ({fmt}) -> {status}\n"));
+    }
     if let Some(tables) = receipt.get("tables").and_then(|t| t.as_arr()) {
         for t in tables {
             let n = t.get("source_name").and_then(|v| v.as_str()).unwrap_or("?");
@@ -1269,25 +1362,44 @@ pub fn receipt_summary(receipt: &Json) -> String {
             let out = t.get("rows_out").and_then(|v| v.as_u64()).unwrap_or(0);
             let src = t.get("rows_source").and_then(|v| v.as_u64()).unwrap_or(0);
             if included {
-                s.push_str(&format!("  table {n}: {out}/{src} rows\n"));
+                if zh {
+                    s.push_str(&format!("  表 {n}：{out}/{src} 行\n"));
+                } else {
+                    s.push_str(&format!("  table {n}: {out}/{src} rows\n"));
+                }
             } else {
                 let reason = t
                     .get("exclude_reason")
                     .and_then(|v| v.as_str())
                     .unwrap_or("excluded");
-                s.push_str(&format!("  table {n}: EXCLUDED ({reason}), {src} rows\n"));
+                if zh {
+                    s.push_str(&format!("  表 {n}：已排除（{reason}），{src} 行\n"));
+                } else {
+                    s.push_str(&format!("  table {n}: EXCLUDED ({reason}), {src} rows\n"));
+                }
             }
         }
     }
     if let Some(checks) = receipt.get("checks").and_then(|t| t.as_arr()) {
+        if zh && !checks.is_empty() {
+            s.push_str("  体检检查项：\n");
+        }
         for c in checks {
-            s.push_str(&format!(
-                "  [{}] {} x{}: {}\n",
-                c.get("severity").and_then(|v| v.as_str()).unwrap_or("?"),
-                c.get("id").and_then(|v| v.as_str()).unwrap_or("?"),
-                c.get("count").and_then(|v| v.as_u64()).unwrap_or(0),
-                c.get("message").and_then(|v| v.as_str()).unwrap_or("")
-            ));
+            let sev = c.get("severity").and_then(|v| v.as_str()).unwrap_or("?");
+            let id = c.get("id").and_then(|v| v.as_str()).unwrap_or("?");
+            let count = c.get("count").and_then(|v| v.as_u64()).unwrap_or(0);
+            let message = c.get("message").and_then(|v| v.as_str()).unwrap_or("");
+            if zh {
+                s.push_str(&format!(
+                    "  [{}] {} x{}：{}\n",
+                    severity_zh(sev),
+                    id,
+                    count,
+                    check_zh(id, message)
+                ));
+            } else {
+                s.push_str(&format!("  [{sev}] {id} x{count}: {message}\n"));
+            }
         }
     }
     if let Some(d) = receipt.get("bundle_digest").and_then(|v| v.as_str()) {
