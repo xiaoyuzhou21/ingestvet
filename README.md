@@ -184,6 +184,8 @@ Download a release archive for your platform and verify it against
 $ cargo build --release
 ```
 
+With a Rust toolchain, install from [crates.io](https://crates.io/crates/ingestvet): `cargo install ingestvet`.
+
 Dependencies are deliberately few: `encoding_rs` (GB18030/Big5
 tables), `flate2` (OOXML/PDF inflation) and `rusqlite` with bundled
 SQLite (the only reliable way to read WAL sidecars, views and

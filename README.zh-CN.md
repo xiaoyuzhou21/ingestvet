@@ -154,6 +154,8 @@ ingestvet 只登记问题并在回执 `see_also` 指路，不复制兄弟工具�
 $ cargo build --release
 ```
 
+有 Rust 工具链也可以从 [crates.io](https://crates.io/crates/ingestvet) 装：`cargo install ingestvet`。
+
 依赖克制：`encoding_rs`（GB18030/Big5 表）、`flate2`（OOXML/PDF
 解压）、`rusqlite` bundled（可靠读取 WAL/视图/`integrity_check`
 且不碰源库的唯一办法）。bundled 引擎使二进制比兄弟工具大：
