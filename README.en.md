@@ -1,5 +1,13 @@
 # ingestvet
 
+> 🧭 **One entry point**: this tool is now collected under
+> [vetkit](https://github.com/xiaoyuzhou21/vetkit) (one binary + one MCP server +
+> one routing Skill, with the full tool index and install guide).
+> This repo stays and remains usable; maintenance is now a slower weekly pass —
+> bug fixes and real-world reports still welcome. Main line:
+> [pipefit](https://github.com/xiaoyuzhou21/pipefit) · Featured:
+> [unpackvet](https://github.com/xiaoyuzhou21/unpackvet).
+
 **Before you feed that file to an agent, pack it deterministically and get a receipt.**
 
 **🌐 语言 / Language：[简体中文](README.md) · English**
