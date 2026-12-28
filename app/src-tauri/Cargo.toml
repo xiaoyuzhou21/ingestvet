@@ -1,0 +1,28 @@
+[package]
+name = "ingestvet-app"
+version = "0.1.3"
+edition = "2021"
+description = "ingestvet desktop app (Tauri v2 shell around the ingestvet CLI)"
+license = "MIT"
+repository = "https://github.com/xiaoyuzhou21/ingestvet"
+
+[workspace]
+
+[[bin]]
+name = "ingestvet-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

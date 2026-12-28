@@ -1,3 +1,10 @@
 /target
 ingestvet-demo/
 *.partial/
+
+# Tauri app
+app/src-tauri/target/
+app/src-tauri/gen/
+app/node_modules/
+app/src-tauri/binaries/*
+!app/src-tauri/binaries/.gitkeep

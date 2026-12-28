@@ -44,6 +44,9 @@ verify OK: bundle/
 Exit code `1` is not a crash: it means "packed, but read the receipt
 before using the data".
 
+
+**No command line?** Grab the [desktop app](https://github.com/xiaoyuzhou21/ingestvet/releases/tag/app-v0.1.3): drop a file in to check and pack it (macOS .dmg for both archs / Windows setup.exe / Linux .deb + AppImage, unsigned — see release notes for first-open steps). The tar.gz/zip below is the CLI build for terminals and AI agents.
+
 ## Formats
 
 Detected by content, not extension (mismatch is registered):

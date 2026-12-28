@@ -43,6 +43,9 @@ verify OK: bundle/
 
 退出码 `1` 不是崩溃，而是「已打包，但先看回执再用数据」。
 
+
+**不想用命令行？** 有[桌面 App](https://github.com/xiaoyuzhou21/ingestvet/releases/tag/app-v0.1.3)：把文件拖进来体检打包（macOS 双架构 .dmg / Windows setup.exe / Linux .deb 与 AppImage，未签名，首次打开方式见 Release 说明）。下面的 tar.gz/zip 是命令行版，给终端和 AI agent 用。
+
 ## 格式（按内容嗅探，扩展名只是提示）
 
 | 格式 | 输出 |

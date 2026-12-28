@@ -1,0 +1,61 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:"
+    },
+    "windows": [
+      {
+        "dragDropEnabled": true,
+        "height": 820,
+        "label": "main",
+        "minHeight": 560,
+        "minWidth": 640,
+        "resizable": true,
+        "title": "ingestvet · 文件打包体检",
+        "width": 940
+      }
+    ],
+    "withGlobalTauri": true
+  },
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "bundle": {
+    "active": true,
+    "category": "Utility",
+    "externalBin": [
+      "binaries/ingestvet"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
+    "longDescription": "把 xlsx/csv/sqlite/json 等文件拖进来，先体检再确定性打包成 JSONL + 回执。源文件不修改，本地运行。",
+    "macOS": {
+      "signingIdentity": "-"
+    },
+    "publisher": "xiaoyuzhou21",
+    "shortDescription": "文件喂给 agent 前先体检打包",
+    "targets": [
+      "app",
+      "dmg",
+      "msi",
+      "nsis",
+      "appimage",
+      "deb"
+    ]
+  },
+  "identifier": "com.xiaoyuzhou21.ingestvet",
+  "mainBinaryName": "ingestvet-app",
+  "productName": "ingestvet",
+  "version": "0.1.3"
+}

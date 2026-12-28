@@ -1,0 +1,21 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>ingestvet · 文件打包体检</title>
+<link rel="stylesheet" href="style.css"></head><body><main class="wrap">
+<header class="head"><div><h1>ingestvet</h1><p class="tag" data-en="文件喂给 agent 前先体检打包">把 xlsx/csv/sqlite/json 等文件拖进来，先体检再确定性打包成 JSONL + 回执。源文件不修改，本地运行。</p></div>
+<button id="langBtn" class="lang" type="button">English</button></header>
+
+<section id="dropZone" class="drop"><p class="drop-big" data-en="Drop a file here">把文件拖到这个窗口里</p>
+<p class="drop-sub">xlsx / csv / tsv / sqlite / json / jsonl / txt / pdf（pdf 只分诊不抽文本）</p>
+<button id="pickBtn" class="primary" data-en="Or pick a file">或者点这里选文件</button>
+<p class="drop-sub" id="chosen">还没选文件</p></section>
+<div style="text-align:center">
+<button id="checkBtn" class="ghost" data-en="Check only (no bundle)">只体检（不打包）</button>
+<button id="packBtn" class="primary" data-en="Pack + receipt">打包 + 出回执</button></div>
+<label class="check"><input id="includeHidden" type="checkbox"> 包含隐藏表（默认排除但登记在回执里）</label>
+<label class="check"><input id="force" type="checkbox"> 输出目录已存在时覆盖（--force）</label>
+<p class="foot">打包结果放在源文件旁边的「文件名.ingestvet-bundle」文件夹里（JSONL + RECEIPT.json 回执）。源文件永不修改；回执不含单元格值，只报坐标。</p>
+
+<p id="status" role="status" aria-live="polite"></p>
+<pre id="output" aria-label="输出">结果会显示在这里。</pre>
+<footer class="foot">本地运行、不上传、不联网。当前构建未做代码签名（没有买证书），第一次打开可能被系统拦一下，打开方法见 Release 说明 / app/README.md。Unsigned build — see release notes for first-open steps.</footer>
+</main><script src="main.js"></script></body></html>
